@@ -45,3 +45,5 @@ Result status(const Repo& repo);
 // --- Helpers (also used by later parts) -------------------------------
 std::string headCommitId(const Repo& repo);  // "" if no commits yet
 FileMap headFiles(const Repo& repo);         // files in the HEAD commit
+// True if a working-dir file has changes that `git add` would pick up.
+bool hasUnstagedChange(const Repo& repo, const std::string& name);

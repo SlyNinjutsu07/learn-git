@@ -1,19 +1,12 @@
-// Git Quest - unit tests for the repo model.
-// Each test is a small function using assert. The runner prints one
-// line per test so you can see what's covered.
+// Git Quest - unit tests for the repo model (init, add, commit, log, status).
 
-#include <cassert>
 #include <cctype>
-#include <iostream>
 #include <set>
 
 #include "repo.hpp"
+#include "test_util.hpp"
 
 namespace {
-
-bool contains(const std::string& text, const std::string& part) {
-    return text.find(part) != std::string::npos;
-}
 
 // A repo with `git init` already run.
 Repo freshRepo() {
@@ -183,14 +176,7 @@ void status_clean_after_commit() {
 
 }  // namespace
 
-#define RUN(test)                              \
-    do {                                       \
-        test();                                \
-        std::cout << "  PASS  " #test "\n";    \
-        passed++;                              \
-    } while (0)
-
-int main() {
+int runRepoTests() {
     int passed = 0;
     std::cout << "Repo model tests:\n";
     RUN(init_works_once);
@@ -210,6 +196,5 @@ int main() {
     RUN(log_with_no_commits_fails);
     RUN(status_shows_each_section);
     RUN(status_clean_after_commit);
-    std::cout << "all tests passed (" << passed << ")\n";
-    return 0;
+    return passed;
 }

@@ -1,0 +1,189 @@
+// Git Quest - the game. See game.hpp for the overview.
+
+#include "game.hpp"
+
+#include <cstdlib>
+#include <iostream>
+
+#include <unistd.h>  // isatty
+
+#include "commands.hpp"
+#include "input.hpp"
+#include "render.hpp"
+
+namespace {
+
+const char* kHelp =
+    "Game commands:\n"
+    "  goal    show what to do in this level\n"
+    "  hint    get a hint (type it again for more)\n"
+    "  reset   restart this level\n"
+    "  help    show this list\n"
+    "  quit    leave the game\n"
+    "Git commands:\n"
+    "  git init                  create a repository\n"
+    "  git status                see what's changed\n"
+    "  git add <file> | .        stage a file (or every change)\n"
+    "  git commit -m \"message\"   save staged files as a commit\n"
+    "  git log                   list commits, newest first\n"
+    "Files:\n"
+    "  edit <file> [text]        create or change a file\n"
+    "Tip: Up/Down arrows bring back earlier commands.";
+
+void say(Game& game, const std::string& text, Tone tone) {
+    game.message = text;
+    game.tone = tone;
+}
+
+// "git commit -m hi" -> "git commit". Levels check this.
+std::string commandName(const std::string& line) {
+    std::vector<std::string> words = tokenize(line);
+    if (words.empty()) return "";
+    return words.size() == 1 ? words[0] : words[0] + " " + words[1];
+}
+
+void showHint(Game& game) {
+    const Level& level = game.levels[game.current];
+    if (game.hintsShown < level.hints.size()) {
+        game.hintsShown++;
+    }
+    std::string text = "Hint " + std::to_string(game.hintsShown) + "/" +
+                       std::to_string(level.hints.size()) + ": " +
+                       level.hints[game.hintsShown - 1];
+    say(game, text, Tone::Normal);
+}
+
+void winLevel(Game& game, const std::string& commandOutput) {
+    const Level& level = game.levels[game.current];
+    std::string text = commandOutput;
+    while (!text.empty() && text.back() == '\n') {
+        text.pop_back();  // e.g. git log ends with a newline
+    }
+    if (!text.empty()) {
+        text += "\n\n";
+    }
+    text += "*** Level complete! ***\n" + level.lesson + "\n\n";
+    if (game.current + 1 < game.levels.size()) {
+        game.waitingForNext = true;
+        text += "Press Enter to start level " + std::to_string(game.current + 2) + ".";
+    } else {
+        game.finished = true;
+        text += "You've beaten every level so far! Keep experimenting, or type `quit`.";
+    }
+    say(game, text, Tone::Success);
+}
+
+// Game commands. Returns false if the line isn't one of them.
+bool handleGameCommand(Game& game, const std::string& word) {
+    if (word == "quit" || word == "exit") {
+        game.quit = true;
+    } else if (word == "help") {
+        say(game, kHelp, Tone::Normal);
+    } else if (word == "goal") {
+        say(game, "Goal: " + currentGoal(game.levels[game.current], game.repo), Tone::Normal);
+    } else if (word == "hint") {
+        showHint(game);
+    } else if (word == "reset") {
+        startLevel(game, game.current);
+        say(game, "Level restarted.", Tone::Normal);
+    } else {
+        return false;
+    }
+    return true;
+}
+
+}  // namespace
+
+Game newGame() {
+    Game game;
+    game.levels = allLevels();
+    startLevel(game, 0);
+    say(game, "Welcome to Git Quest! Read the goal above. Stuck? Type `hint` or `help`.",
+        Tone::Normal);
+    return game;
+}
+
+void startLevel(Game& game, size_t index) {
+    game.current = index;
+    game.repo = Repo{};
+    game.levels[index].setup(game.repo);
+    game.hintsShown = 0;
+    game.waitingForNext = false;
+    game.finished = false;
+    say(game, "", Tone::Normal);
+}
+
+std::string levelTitle(const Game& game) {
+    std::string title = "Level " + std::to_string(game.current + 1) + "/" +
+                        std::to_string(game.levels.size()) + ": " +
+                        game.levels[game.current].title;
+    return game.finished ? title + "  (complete - free play)" : title;
+}
+
+void handleInput(Game& game, const std::string& line) {
+    std::vector<std::string> words = tokenize(line);
+
+    if (game.waitingForNext) {
+        if (!words.empty() && (words[0] == "quit" || words[0] == "exit")) {
+            game.quit = true;
+            return;
+        }
+        startLevel(game, game.current + 1);
+        say(game, "Level " + std::to_string(game.current + 1) + ": " +
+                  currentGoal(game.levels[game.current], game.repo), Tone::Normal);
+        return;
+    }
+    if (words.empty()) {
+        say(game, "", Tone::Normal);
+        return;
+    }
+    if (words.size() == 1 && handleGameCommand(game, words[0])) {
+        return;
+    }
+
+    Result r = runCommand(game.repo, line);
+    if (!r.ok) {
+        say(game, r.message, Tone::Error);
+        return;
+    }
+    if (!game.finished && game.levels[game.current].isComplete(game.repo, commandName(line))) {
+        winLevel(game, r.message);
+        return;
+    }
+    say(game, r.message, Tone::Normal);
+}
+
+int runGame() {
+    // Colors and screen clearing only make sense in a real terminal.
+    // Setting NO_COLOR=1 turns them off too.
+    bool interactive = isatty(STDOUT_FILENO) && std::getenv("NO_COLOR") == nullptr;
+    RenderOptions opts;
+    opts.color = interactive;
+
+    Game game = newGame();
+    LineEditor editor;  // keeps command history between lines
+    std::string line;
+
+    while (!game.quit) {
+        if (interactive) {
+            std::cout << "\033[2J\033[H";  // clear screen, cursor to top
+        }
+        std::cout << renderScreen(game.repo, levelTitle(game),
+                                  currentGoal(game.levels[game.current], game.repo), opts);
+        if (!game.message.empty()) {
+            const char* color = game.tone == Tone::Error     ? "\033[31m"
+                                : game.tone == Tone::Success ? "\033[32m"
+                                                             : "";
+            bool painted = opts.color && *color;
+            std::cout << (painted ? color : "") << game.message
+                      << (painted ? "\033[0m" : "") << "\n";
+        }
+        if (!readLine("> ", editor, line)) {  // Ctrl-D, Ctrl-C or end of input
+            break;
+        }
+        handleInput(game, line);
+    }
+
+    std::cout << "Bye!\n";
+    return 0;
+}

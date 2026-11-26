@@ -49,6 +49,13 @@ FileMap headFiles(const Repo& repo) {
     return id.empty() ? FileMap{} : repo.commits.at(id).files;
 }
 
+bool hasUnstagedChange(const Repo& repo, const std::string& name) {
+    if (repo.workdir.count(name) == 0) {
+        return false;
+    }
+    return hasUnstagedChange(repo, headFiles(repo), name);
+}
+
 Result init(Repo& repo) {
     if (repo.initialized) {
         return {false, "This folder is already a git repository."};
