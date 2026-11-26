@@ -22,7 +22,7 @@ Never do two parts in one turn. Never tick a box before the human approves.
 
 ## Progress tracker
 
-- [ ] Part 1: Skeleton and command loop
+- [x] Part 1: Skeleton and command loop
 - [ ] Part 2: Repo model (init, add, commit, log, status)
 - [ ] Part 3: Renderer (status panel and straight-line commit history)
 - [ ] Part 4: Levels and game loop, levels 1–3 (**first playable version**)
