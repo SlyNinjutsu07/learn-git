@@ -6,6 +6,7 @@ int main() {
     int passed = 0;
     passed += runRepoTests();
     passed += runBranchTests();
+    passed += runMergeTests();
     passed += runCommandTests();
     passed += runRenderTests();
     passed += runInputTests();

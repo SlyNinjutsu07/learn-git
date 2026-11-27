@@ -92,6 +92,25 @@ void branch_and_switch_commands() {
     assert(!runCommand(r, "git branch a b").ok);
 }
 
+void merge_command_forms() {
+    Repo r;
+    runCommand(r, "git init");
+    runCommand(r, "edit a.txt");
+    runCommand(r, "git add a.txt");
+    runCommand(r, "git commit -m first");
+    runCommand(r, "git switch -c feature");
+    runCommand(r, "edit f.txt");
+    runCommand(r, "git add f.txt");
+    runCommand(r, "git commit -m f");
+    runCommand(r, "git switch main");
+    runCommand(r, "edit a.txt");
+    runCommand(r, "git add a.txt");
+    runCommand(r, "git commit -m second");
+    assert(!runCommand(r, "git merge").ok);
+    assert(runCommand(r, "git merge feature -m \"join them\"").ok);
+    assert(r.commits.at(headCommitId(r)).message == "join them");
+}
+
 }  // namespace
 
 int runCommandTests() {
@@ -106,5 +125,6 @@ int runCommandTests() {
     RUN(add_several_files_at_once);
     RUN(bad_input_gives_helpful_errors);
     RUN(branch_and_switch_commands);
+    RUN(merge_command_forms);
     return passed;
 }

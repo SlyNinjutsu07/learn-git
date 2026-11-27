@@ -121,6 +121,74 @@ Level levelBranches() {
     return l;
 }
 
+// Level 5 helper: is everything on `branch` already part of main?
+bool mergedIntoMain(const Repo& repo, const std::string& branch) {
+    return isAncestor(repo, repo.branches.at(branch), repo.branches.at("main"));
+}
+
+Level levelMerge() {
+    Level l;
+    l.title = "Merge";
+    l.goal = "Merge both `hotfix` and `feature` into `main`.";
+    l.hints = {
+        "Merging brings another branch's work INTO the branch you're on. Stay on `main`.",
+        "Type `git merge hotfix`. main is just behind hotfix, so git can fast-forward.",
+        "Then `git merge feature`. Both sides have new commits, so git makes a merge commit.",
+        "Look at the picture: the merge commit joins the two rows back together.",
+    };
+    l.lesson = "Fast-forward: if your branch is just behind, git slides the label forward - no\n"
+               "new commit. Otherwise git makes a merge commit with TWO parents, joining the\n"
+               "histories. Git combines the files: each branch changed different files here.";
+    l.setup = [](Repo& repo) {
+        init(repo);
+        writeFile(repo, "app.txt", "version 1\n");
+        add(repo, "app.txt");
+        commit(repo, "Start the app");
+        writeFile(repo, "readme.txt", "My project\n");
+        add(repo, "readme.txt");
+        commit(repo, "Add readme");
+
+        createBranch(repo, "hotfix");
+        switchBranch(repo, "hotfix");
+        writeFile(repo, "app.txt", "version 1\nfixed a crash\n");
+        add(repo, "app.txt");
+        commit(repo, "Fix crash");
+
+        switchBranch(repo, "main");
+        createBranch(repo, "feature");
+        switchBranch(repo, "feature");
+        writeFile(repo, "login.txt", "login page\n");
+        add(repo, "login.txt");
+        commit(repo, "Add login page");
+        writeFile(repo, "login.txt", "login page\nwith password box\n");
+        add(repo, "login.txt");
+        commit(repo, "Add password box");
+
+        switchBranch(repo, "main");
+    };
+    l.liveGoal = [](const Repo& repo) -> std::string {
+        bool hotfix = mergedIntoMain(repo, "hotfix");
+        bool feature = mergedIntoMain(repo, "feature");
+        if (repo.head != "main") {
+            return "Switch back to `main` - you merge INTO the branch you're on.";
+        }
+        if (!hotfix && !feature) {
+            return "Step 1/2: merge `hotfix` into `main`. main is just behind it - "
+                   "watch for a fast-forward.";
+        }
+        if (!feature) {
+            return "Step 2/2: merge `feature`. Both branches have new commits now, so git "
+                   "makes a merge commit.";
+        }
+        if (!hotfix) return "Step 2/2: now merge `hotfix` too.";
+        return "Done!";
+    };
+    l.isComplete = [](const Repo& repo, const std::string&) {
+        return mergedIntoMain(repo, "hotfix") && mergedIntoMain(repo, "feature");
+    };
+    return l;
+}
+
 }  // namespace
 
 std::string currentGoal(const Level& level, const Repo& repo) {
@@ -128,5 +196,6 @@ std::string currentGoal(const Level& level, const Repo& repo) {
 }
 
 std::vector<Level> allLevels() {
-    return {levelInit(), levelFirstCommit(), levelHistory(), levelBranches()};
+    return {levelInit(), levelFirstCommit(), levelHistory(), levelBranches(),
+            levelMerge()};
 }

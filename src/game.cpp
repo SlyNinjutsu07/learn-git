@@ -29,6 +29,7 @@ const char* kHelp =
     "  git branch [name]         list branches, or make a new one\n"
     "  git switch <branch>       move to a branch (-c to create it too)\n"
     "  git checkout <branch>     older way to switch (-b to create)\n"
+    "  git merge <branch>        bring a branch into the one you're on\n"
     "Files:\n"
     "  edit <file> [text]        create or change a file\n"
     "Tip: Up/Down arrows bring back earlier commands.";

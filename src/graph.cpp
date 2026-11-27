@@ -116,9 +116,9 @@ std::vector<std::string> branchOrder(const Repo& repo) {
     return names;
 }
 
-std::vector<Row> buildRows(const Repo& repo) {
+// Fills `rowOf` (commit id -> row index) as it goes.
+std::vector<Row> buildRows(const Repo& repo, std::map<std::string, int>& rowOf) {
     std::vector<Row> rows;
-    std::map<std::string, int> rowOf;  // commit id -> row index
     for (const std::string& name : branchOrder(repo)) {
         Row row;
         std::string id = repo.branches.at(name);
@@ -154,6 +154,23 @@ void orderRows(const std::vector<Row>& rows, int index, std::map<std::string, in
 }
 
 // --- Step 4: painting ----------------------------------------------------
+// A vertical line piece; crossing a horizontal line makes "┼".
+void putVertical(Line& line, int col) {
+    if (col >= static_cast<int>(line.size()) || line[col].glyph == " ") {
+        put(line, col, "│");
+    } else if (line[col].glyph == "─") {
+        put(line, col, "┼");
+    }
+}
+
+void putHorizontal(Line& line, int col) {
+    if (col >= static_cast<int>(line.size()) || line[col].glyph == " ") {
+        put(line, col, "─");
+    } else if (line[col].glyph == "│") {
+        put(line, col, "┼");
+    }
+}
+
 struct Layout {
     int minDepth = 0;  // commits shallower than this are hidden
     int offset = 0;    // room for "... ── " when commits are hidden
@@ -179,7 +196,8 @@ std::vector<std::string> drawGraph(const Repo& repo, bool useColor) {
     std::map<std::string, int> depth;
     for (const auto& entry : repo.commits) depthOf(repo, entry.first, depth);
 
-    std::vector<Row> rows = buildRows(repo);
+    std::map<std::string, int> rowOf;
+    std::vector<Row> rows = buildRows(repo, rowOf);
     if (rows.empty()) return {};
 
     std::vector<int> order;
@@ -266,6 +284,32 @@ std::vector<std::string> drawGraph(const Repo& repo, bool useColor) {
                 put(line, col, "├");  // two branches split from one commit
             }
         }
+    }
+
+    // Merge commits: a line from the second parent to the merge commit.
+    // It runs along the gap line next to the second parent's row:
+    //   merge row above:  ┌──┘        merge row below:  └──┐
+    for (const auto& [id, row] : rowOf) {
+        const Commit& c = repo.commits.at(id);
+        if (c.parents.size() < 2) continue;
+        const std::string& theirs = c.parents[1];
+        auto other = rowOf.find(theirs);
+        if (other == rowOf.end() || other->second == row) continue;
+        if (depth[id] < layout.minDepth || depth[theirs] < layout.minDepth) continue;
+
+        int mergeCol = layout.col(depth[id]) + 1;
+        int theirsCol = layout.col(depth[theirs]) + 1;
+        int mergeLine = lineOfRow[row];
+        int theirsLine = lineOfRow[other->second];
+        bool mergeAbove = mergeLine < theirsLine;
+        int corner = mergeAbove ? theirsLine - 1 : theirsLine + 1;
+
+        put(lines[corner], theirsCol, mergeAbove ? "┌" : "└");
+        for (int col = theirsCol + 1; col < mergeCol; col++) putHorizontal(lines[corner], col);
+        put(lines[corner], mergeCol, mergeAbove ? "┘" : "┐");
+        int from = mergeAbove ? mergeLine + 1 : corner + 1;
+        int to = mergeAbove ? corner : mergeLine;
+        for (int l = from; l < to; l++) putVertical(lines[l], mergeCol);
     }
 
     std::vector<std::string> out;

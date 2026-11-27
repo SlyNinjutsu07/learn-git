@@ -16,7 +16,7 @@ void game_starts_on_level_1() {
     Game g = newGame();
     assert(g.current == 0);
     assert(!g.repo.initialized);
-    assert(contains(levelTitle(g), "Level 1/4: Init"));
+    assert(contains(levelTitle(g), "Level 1/5: Init"));
 }
 
 void level1_needs_init_then_status() {
@@ -104,7 +104,7 @@ void level4_goal_walks_through_steps() {
     assert(contains(goal(), "Step 4/4: make a commit on `main`"));
     assert(!g.finished);
     play(g, kCommitHere);
-    assert(g.finished);  // level 4 is the last level for now
+    assert(g.waitingForNext);
 }
 
 void level4_needs_commits_on_both_branches() {
@@ -112,9 +112,9 @@ void level4_needs_commits_on_both_branches() {
     startLevel(g, 3);
     play(g, {"git switch -c feature"}, kCommitHere);
     play(g, {"git switch main"});
-    assert(!g.finished);  // main has nothing of its own yet
+    assert(!g.waitingForNext);  // main has nothing of its own yet
     play(g, kCommitHere);
-    assert(g.finished);
+    assert(g.waitingForNext);
 }
 
 void level4_order_doesnt_matter() {
@@ -122,14 +122,54 @@ void level4_order_doesnt_matter() {
     startLevel(g, 3);
     play(g, {"git branch feature"}, kCommitHere);  // commit on main first
     play(g, {"git checkout feature"}, kCommitHere);
+    assert(g.waitingForNext);
+}
+
+void level5_starts_with_two_branches_to_merge() {
+    Game g = newGame();
+    startLevel(g, 4);
+    assert(g.repo.head == "main");
+    assert(g.repo.branches.count("hotfix") && g.repo.branches.count("feature"));
+    assert(g.repo.workdir.count("login.txt") == 0);  // feature's file isn't on main yet
+}
+
+void level5_fast_forward_then_merge_commit() {
+    Game g = newGame();
+    startLevel(g, 4);
+    const Level& level = g.levels[4];
+    assert(contains(currentGoal(level, g.repo), "Step 1/2"));
+    handleInput(g, "git merge hotfix");
+    assert(contains(g.message, "Fast-forward"));
+    assert(contains(currentGoal(level, g.repo), "Step 2/2: merge `feature`"));
+    assert(!g.finished);
+    handleInput(g, "git merge feature");
     assert(g.finished);
+    assert(contains(g.message, "TWO parents"));
+    assert(g.repo.workdir.count("login.txt") == 1);
+    assert(contains(g.repo.workdir.at("app.txt"), "fixed a crash"));
+}
+
+void level5_other_order_also_works() {
+    Game g = newGame();
+    startLevel(g, 4);
+    handleInput(g, "git merge feature");  // this one fast-forwards now
+    assert(contains(g.message, "Fast-forward"));
+    assert(contains(currentGoal(g.levels[4], g.repo), "now merge `hotfix`"));
+    handleInput(g, "git merge hotfix");
+    assert(g.finished);
+}
+
+void level5_reminds_you_to_be_on_main() {
+    Game g = newGame();
+    startLevel(g, 4);
+    handleInput(g, "git switch feature");
+    assert(contains(currentGoal(g.levels[4], g.repo), "Switch back to `main`"));
 }
 
 void beating_last_level_finishes_game() {
     Game g = newGame();
-    startLevel(g, 3);
-    play(g, {"git switch -c feature"}, kCommitHere);
-    play(g, {"git switch main"}, kCommitHere);
+    startLevel(g, 4);
+    play(g, {"git merge hotfix", "git merge feature"});
     assert(g.finished);
     assert(!g.waitingForNext);
     assert(contains(levelTitle(g), "free play"));
@@ -144,8 +184,9 @@ void full_playthrough() {
              "edit x", "git add x", "git commit -m 2",
              "edit x", "git add x", "git commit -m 3", "git log", "",
              "git switch -c feature", "edit f", "git add f", "git commit -m f",
-             "git switch main", "edit m", "git add m", "git commit -m m"});
-    assert(g.current == 3);
+             "git switch main", "edit m", "git add m", "git commit -m m", "",
+             "git merge hotfix", "git merge feature"});
+    assert(g.current == 4);
     assert(g.finished);
 }
 
@@ -211,6 +252,10 @@ int runGameTests() {
     RUN(level4_goal_walks_through_steps);
     RUN(level4_needs_commits_on_both_branches);
     RUN(level4_order_doesnt_matter);
+    RUN(level5_starts_with_two_branches_to_merge);
+    RUN(level5_fast_forward_then_merge_commit);
+    RUN(level5_other_order_also_works);
+    RUN(level5_reminds_you_to_be_on_main);
     RUN(beating_last_level_finishes_game);
     RUN(full_playthrough);
     RUN(hints_come_one_at_a_time);

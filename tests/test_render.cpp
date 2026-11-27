@@ -124,6 +124,38 @@ void two_branches_from_one_commit() {
     assert(contains(g[4], "└───── ") && contains(g[4], "(HEAD -> y)"));
 }
 
+void merge_commit_joins_the_rows() {
+    Repo r;
+    runCommand(r, "git init");
+    commitHere(r, "a");
+    runCommand(r, "git switch -c feature");
+    runCommand(r, "edit other.txt");
+    runCommand(r, "git add other.txt");
+    runCommand(r, "git commit -m f");
+    runCommand(r, "git switch main");
+    commitHere(r, "m");
+    assert(runCommand(r, "git merge feature").ok);
+    auto g = graphLines(r);
+    assert(g.size() == 3);
+    // merge commit at depth 2 (col 16); second parent at depth 1 (col 8)
+    assert(contains(g[0], "(HEAD -> main)"));
+    assert(g[1] == " │       ┌───────┘");
+    assert(contains(g[2], "└───── ") && contains(g[2], "(feature)"));
+}
+
+void fast_forward_straightens_the_picture() {
+    Repo r;
+    runCommand(r, "git init");
+    commitHere(r, "a");
+    runCommand(r, "git switch -c feature");
+    commitHere(r, "f");
+    runCommand(r, "git switch main");
+    runCommand(r, "git merge feature");
+    auto g = graphLines(r);
+    assert(g.size() == 1);  // one straight line again
+    assert(contains(g[0], "(HEAD -> main, feature)"));
+}
+
 void goal_line_shown_only_when_given() {
     Repo r;
     assert(contains(renderScreen(r, "t", "Do the thing", plain()), "Goal: Do the thing"));
@@ -161,6 +193,8 @@ int runRenderTests() {
     RUN(new_branch_shares_the_label);
     RUN(label_in_middle_goes_above);
     RUN(two_branches_from_one_commit);
+    RUN(merge_commit_joins_the_rows);
+    RUN(fast_forward_straightens_the_picture);
     RUN(goal_line_shown_only_when_given);
     RUN(files_panel_shows_workdir_and_stage);
     RUN(colors_appear_only_when_on);

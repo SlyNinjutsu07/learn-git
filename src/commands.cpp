@@ -73,6 +73,17 @@ Result runSwitch(Repo& repo, const std::vector<std::string>& words) {
                    " <new-branch>`."};
 }
 
+// `git merge <branch>` or `git merge <branch> -m "message"`.
+Result runMerge(Repo& repo, const std::vector<std::string>& words) {
+    if (words.size() == 3 && words[2] != "-m") {
+        return merge(repo, words[2]);
+    }
+    if (words.size() >= 5 && words[3] == "-m") {
+        return merge(repo, words[2], joinFrom(words, 4));
+    }
+    return {false, "Use `git merge <branch>` to bring that branch into the one you're on."};
+}
+
 Result runGit(Repo& repo, const std::vector<std::string>& words) {
     if (words.size() < 2) {
         return {false, "git what? Try `git init`, `git status`, `git add`, `git commit` or `git log`."};
@@ -83,6 +94,7 @@ Result runGit(Repo& repo, const std::vector<std::string>& words) {
     if (sub == "log")    return log(repo);
     if (sub == "commit") return runCommit(repo, words);
     if (sub == "branch") return runBranch(repo, words);
+    if (sub == "merge")  return runMerge(repo, words);
     if (sub == "switch" || sub == "checkout") return runSwitch(repo, words);
     if (sub == "add") {
         if (words.size() < 3) {

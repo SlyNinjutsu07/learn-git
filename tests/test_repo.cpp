@@ -336,3 +336,136 @@ int runBranchTests() {
     RUN(log_shows_other_branch_labels);
     return passed;
 }
+
+// --- merge (Part 6) ---------------------------------------------------
+namespace {
+
+// main: a.txt committed. feature: branched off with its own commits.
+Repo repoWithFeature() {
+    Repo r = freshRepo();
+    commitFile(r, "a.txt", "base", "base");
+    createBranch(r, "feature");
+    switchBranch(r, "feature");
+    commitFile(r, "f.txt", "feature work", "feature 1");
+    switchBranch(r, "main");
+    return r;
+}
+
+void fast_forward_moves_label_without_new_commit() {
+    Repo r = repoWithFeature();
+    size_t before = r.commits.size();
+    Result res = merge(r, "feature");
+    assert(res.ok && contains(res.message, "Fast-forward"));
+    assert(r.commits.size() == before);                 // no new commit
+    assert(r.branches.at("main") == r.branches.at("feature"));
+    assert(r.workdir.at("f.txt") == "feature work");   // files updated
+}
+
+void merge_commit_has_two_parents() {
+    Repo r = repoWithFeature();
+    std::string mainTip = commitFile(r, "a.txt", "main change", "main 1");
+    std::string featureTip = r.branches.at("feature");
+    Result res = merge(r, "feature");
+    assert(res.ok && contains(res.message, "TWO parents"));
+    const Commit& m = r.commits.at(r.branches.at("main"));
+    assert(m.parents.size() == 2);
+    assert(m.parents[0] == mainTip);     // first parent: where we were
+    assert(m.parents[1] == featureTip);  // second parent: what we merged
+    assert(m.message == "Merge branch 'feature'");
+    assert(r.branches.at("feature") == featureTip);  // feature didn't move
+}
+
+void merge_combines_files_from_both_sides() {
+    Repo r = repoWithFeature();
+    commitFile(r, "a.txt", "main change", "main 1");
+    commitFile(r, "m.txt", "only on main", "main 2");
+    merge(r, "feature");
+    const FileMap& files = r.commits.at(r.branches.at("main")).files;
+    assert(files.at("a.txt") == "main change");    // changed on main only
+    assert(files.at("m.txt") == "only on main");
+    assert(files.at("f.txt") == "feature work");   // added on feature only
+    assert(r.workdir == files);                    // working dir matches
+}
+
+void merge_takes_their_change_to_shared_file() {
+    Repo r = repoWithFeature();
+    switchBranch(r, "feature");
+    commitFile(r, "a.txt", "changed on feature", "feature 2");
+    switchBranch(r, "main");
+    commitFile(r, "m.txt", "x", "main 1");
+    assert(merge(r, "feature").ok);
+    assert(r.workdir.at("a.txt") == "changed on feature");
+}
+
+void conflict_is_an_error_and_changes_nothing() {
+    Repo r = repoWithFeature();
+    switchBranch(r, "feature");
+    commitFile(r, "a.txt", "feature version", "feature 2");
+    switchBranch(r, "main");
+    std::string mainTip = commitFile(r, "a.txt", "main version", "main 1");
+    size_t before = r.commits.size();
+    Result res = merge(r, "feature");
+    assert(!res.ok && contains(res.message, "conflict") && contains(res.message, "a.txt"));
+    assert(r.branches.at("main") == mainTip);
+    assert(r.commits.size() == before);
+    assert(r.workdir.at("a.txt") == "main version");
+}
+
+void same_change_on_both_sides_is_fine() {
+    Repo r = repoWithFeature();
+    switchBranch(r, "feature");
+    commitFile(r, "a.txt", "same", "feature 2");
+    switchBranch(r, "main");
+    commitFile(r, "a.txt", "same", "main 1");
+    assert(merge(r, "feature").ok);
+}
+
+void merge_errors() {
+    Repo r = repoWithFeature();
+    assert(!merge(r, "main").ok);   // can't merge into itself
+    assert(!merge(r, "nope").ok);
+    writeFile(r, "a.txt", "unsaved");
+    assert(contains(merge(r, "feature").message, "uncommitted"));
+}
+
+void already_up_to_date() {
+    Repo r = repoWithFeature();
+    merge(r, "feature");
+    Result res = merge(r, "feature");
+    assert(!res.ok && contains(res.message, "up to date"));
+}
+
+void merge_with_custom_message() {
+    Repo r = repoWithFeature();
+    commitFile(r, "a.txt", "x", "main 1");
+    assert(merge(r, "feature", "Bring in feature").ok);
+    assert(r.commits.at(r.branches.at("main")).message == "Bring in feature");
+}
+
+void merge_base_is_the_split_point() {
+    Repo r = freshRepo();
+    std::string base = commitFile(r, "a.txt", "1", "base");
+    createBranch(r, "feature");
+    commitFile(r, "a.txt", "2", "main");
+    switchBranch(r, "feature");
+    commitFile(r, "f.txt", "1", "feature");
+    assert(mergeBase(r, r.branches.at("main"), r.branches.at("feature")) == base);
+}
+
+}  // namespace
+
+int runMergeTests() {
+    int passed = 0;
+    std::cout << "Merge tests:\n";
+    RUN(fast_forward_moves_label_without_new_commit);
+    RUN(merge_commit_has_two_parents);
+    RUN(merge_combines_files_from_both_sides);
+    RUN(merge_takes_their_change_to_shared_file);
+    RUN(conflict_is_an_error_and_changes_nothing);
+    RUN(same_change_on_both_sides_is_fine);
+    RUN(merge_errors);
+    RUN(already_up_to_date);
+    RUN(merge_with_custom_message);
+    RUN(merge_base_is_the_split_point);
+    return passed;
+}

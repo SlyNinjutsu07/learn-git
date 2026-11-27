@@ -5,6 +5,7 @@
 #include <cctype>
 #include <cstdio>
 #include <functional>
+#include <optional>
 #include <set>
 
 namespace {
@@ -150,6 +151,9 @@ Result log(const Repo& repo) {
     while (!id.empty()) {
         const Commit& c = repo.commits.at(id);
         out += c.id + "  " + c.message;
+        if (c.parents.size() == 2) {
+            out += "  [merge of " + c.parents[0] + " + " + c.parents[1] + "]";
+        }
         std::string label = branchLabel(repo, id);
         if (!label.empty()) {
             out += "  " + label;
@@ -212,6 +216,30 @@ bool validBranchName(const std::string& name) {
         if (!ok) return false;
     }
     return true;
+}
+
+// Error message if loading `newFiles` would overwrite an untracked file
+// (one git isn't tracking yet, so it has no saved copy). "" if safe.
+std::string untrackedInTheWay(const Repo& repo, const FileMap& newFiles) {
+    FileMap oldFiles = headFiles(repo);
+    for (const auto& [file, content] : newFiles) {
+        if (repo.workdir.count(file) && !oldFiles.count(file)) {
+            return "Untracked file '" + file + "' would be overwritten. Add and commit it, "
+                   "or rename it, first.";
+        }
+    }
+    return "";
+}
+
+// Swaps the tracked files in the working dir for `newFiles`. Untracked
+// files stay put. Call before moving HEAD (it reads the old HEAD).
+void loadFiles(Repo& repo, const FileMap& newFiles) {
+    for (const auto& [file, content] : headFiles(repo)) {
+        repo.workdir.erase(file);
+    }
+    for (const auto& [file, content] : newFiles) {
+        repo.workdir[file] = content;
+    }
 }
 
 }  // namespace
@@ -329,21 +357,135 @@ Result switchBranch(Repo& repo, const std::string& name) {
                        "when the files change."};
     }
 
-    // Swap the tracked files for the target's; untracked files stay put.
-    FileMap oldFiles = headFiles(repo);
-    const FileMap& newFiles = repo.commits.at(target->second).files;
-    for (const auto& [file, content] : newFiles) {
-        if (repo.workdir.count(file) && !oldFiles.count(file)) {
-            return {false, "Untracked file '" + file + "' would be overwritten. Add and commit "
-                           "it, or rename it, first."};
-        }
-    }
-    for (const auto& [file, content] : oldFiles) {
-        repo.workdir.erase(file);
-    }
-    for (const auto& [file, content] : newFiles) {
-        repo.workdir[file] = content;
-    }
+    std::string blocked = untrackedInTheWay(repo, repo.commits.at(target->second).files);
+    if (!blocked.empty()) return {false, blocked};
+    loadFiles(repo, repo.commits.at(target->second).files);
     repo.head = name;
     return {true, "Switched to branch '" + name + "'. Your files now match " + target->second + "."};
+}
+
+// --- Merge (Part 6) -------------------------------------------------------
+
+std::string mergeBase(const Repo& repo, const std::string& a, const std::string& b) {
+    // Every ancestor of `a`...
+    std::set<std::string> fromA;
+    std::vector<std::string> stack = {a};
+    while (!stack.empty()) {
+        std::string id = stack.back();
+        stack.pop_back();
+        if (!fromA.insert(id).second) continue;
+        for (const std::string& p : repo.commits.at(id).parents) stack.push_back(p);
+    }
+    // ...then search back from `b`, nearest first, for one of them.
+    std::vector<std::string> queue = {b};
+    std::set<std::string> seen;
+    for (size_t i = 0; i < queue.size(); i++) {
+        const std::string& id = queue[i];
+        if (fromA.count(id)) return id;
+        if (!seen.insert(id).second) continue;
+        for (const std::string& p : repo.commits.at(id).parents) queue.push_back(p);
+    }
+    return "";
+}
+
+namespace {
+
+// Three-way merge of file snapshots. For each file: if only one side
+// changed it since `base`, take that side. If both changed it the same
+// way, fine. If both changed it differently, that's a conflict.
+FileMap mergeFiles(const FileMap& base, const FileMap& ours, const FileMap& theirs,
+                   std::vector<std::string>& conflicts) {
+    auto get = [](const FileMap& m, const std::string& f) -> std::optional<std::string> {
+        auto it = m.find(f);
+        if (it == m.end()) return std::nullopt;
+        return it->second;
+    };
+    std::set<std::string> names;
+    for (const FileMap* m : {&base, &ours, &theirs}) {
+        for (const auto& entry : *m) names.insert(entry.first);
+    }
+    FileMap result;
+    for (const std::string& f : names) {
+        auto b = get(base, f), o = get(ours, f), t = get(theirs, f);
+        std::optional<std::string> pick;
+        if (o == t || t == b) {
+            pick = o;  // same on both sides, or only we changed it
+        } else if (o == b) {
+            pick = t;  // only they changed it
+        } else {
+            conflicts.push_back(f);
+            continue;
+        }
+        if (pick) result[f] = *pick;
+    }
+    return result;
+}
+
+}  // namespace
+
+Result merge(Repo& repo, const std::string& branch, const std::string& message) {
+    if (!repo.initialized) {
+        return {false, kNotARepo};
+    }
+    std::string ours = headCommitId(repo);
+    if (ours.empty()) {
+        return {false, "Make a commit first - there's nothing to merge into yet."};
+    }
+    auto target = repo.branches.find(branch);
+    if (target == repo.branches.end()) {
+        return {false, "No branch named '" + branch + "'. See your branches with `git branch`."};
+    }
+    if (branch == repo.head) {
+        return {false, "You're on '" + branch + "'. Switch to the branch you want to merge INTO, "
+                       "then merge '" + branch + "'."};
+    }
+    if (hasUncommittedChanges(repo)) {
+        return {false, "You have uncommitted changes. Commit them before merging."};
+    }
+    std::string theirs = target->second;
+
+    if (isAncestor(repo, theirs, ours)) {
+        return {false, "Already up to date: '" + repo.head + "' already has everything from '" +
+                       branch + "'."};
+    }
+
+    // Fast-forward: we're just behind, so slide our label up to theirs.
+    if (isAncestor(repo, ours, theirs)) {
+        const FileMap& files = repo.commits.at(theirs).files;
+        std::string blocked = untrackedInTheWay(repo, files);
+        if (!blocked.empty()) return {false, blocked};
+        loadFiles(repo, files);
+        repo.branches[repo.head] = theirs;
+        return {true, "Fast-forward! '" + repo.head + "' was just behind '" + branch +
+                      "', so its label slid forward from " + ours + " to " + theirs +
+                      ".\nNo merge commit needed."};
+    }
+
+    // Real merge: both sides have new commits since they split.
+    std::string base = mergeBase(repo, ours, theirs);
+    FileMap baseFiles = base.empty() ? FileMap{} : repo.commits.at(base).files;
+    std::vector<std::string> conflicts;
+    FileMap merged = mergeFiles(baseFiles, repo.commits.at(ours).files,
+                                repo.commits.at(theirs).files, conflicts);
+    if (!conflicts.empty()) {
+        std::string list;
+        for (const std::string& f : conflicts) list += (list.empty() ? "" : ", ") + f;
+        return {false, "Merge conflict: both branches changed " + list + " in different ways.\n"
+                       "Git Quest can't fix conflicts yet - nothing was changed. Try branches "
+                       "that edit different files."};
+    }
+    std::string blocked = untrackedInTheWay(repo, merged);
+    if (!blocked.empty()) return {false, blocked};
+
+    Commit c;
+    c.message = message.empty() ? "Merge branch '" + branch + "'" : message;
+    c.id = makeId(repo, c.message, ours + theirs);
+    c.parents = {ours, theirs};
+    c.files = merged;
+    loadFiles(repo, merged);
+    repo.commits[c.id] = c;
+    repo.branches[repo.head] = c.id;
+    return {true, "Merged '" + branch + "' into '" + repo.head + "' with a new merge commit " +
+                  c.id + ".\nIt has TWO parents: " + ours + " (" + repo.head + ") and " + theirs +
+                  " (" + branch + ")."};
 }

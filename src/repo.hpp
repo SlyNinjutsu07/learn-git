@@ -47,6 +47,10 @@ Result createBranch(Repo& repo, const std::string& name);
 Result listBranches(const Repo& repo);
 Result switchBranch(Repo& repo, const std::string& name);
 
+// Merge (Part 6): brings `branch` into the current branch. An empty
+// message uses git's default "Merge branch '<branch>'".
+Result merge(Repo& repo, const std::string& branch, const std::string& message = "");
+
 // --- Helpers (also used by later parts) -------------------------------
 std::string headCommitId(const Repo& repo);  // "" if no commits yet
 FileMap headFiles(const Repo& repo);         // files in the HEAD commit
@@ -56,6 +60,8 @@ bool hasUnstagedChange(const Repo& repo, const std::string& name);
 bool hasUncommittedChanges(const Repo& repo);
 // True if `ancestor` is `descendant` or can be reached by following parents.
 bool isAncestor(const Repo& repo, const std::string& ancestor, const std::string& descendant);
+// The nearest commit both `a` and `b` came from ("" if none).
+std::string mergeBase(const Repo& repo, const std::string& a, const std::string& b);
 // Names of the branches pointing at a commit, current branch first.
 std::vector<std::string> branchesAt(const Repo& repo, const std::string& commitId);
 // e.g. "(HEAD -> main, feature)", or "" if no branch points here.
