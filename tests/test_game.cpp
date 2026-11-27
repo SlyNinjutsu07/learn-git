@@ -16,7 +16,7 @@ void game_starts_on_level_1() {
     Game g = newGame();
     assert(g.current == 0);
     assert(!g.repo.initialized);
-    assert(contains(levelTitle(g), "Level 1/7: Init"));
+    assert(contains(levelTitle(g), "Level 1/8: Init"));
 }
 
 void level1_needs_init_then_status() {
@@ -223,9 +223,9 @@ void level7_push_rejected_then_pull_then_push() {
     assert(g.tone == Tone::Normal && contains(g.message, "TWO parents"));
     assert(g.repo.workdir.count("contact.txt") == 1);  // teammate's file arrived
     assert(contains(currentGoal(g.levels[6], g.repo), "Step 4/4"));
-    assert(!g.finished);
+    assert(!g.waitingForNext);
     handleInput(g, "git push");
-    assert(g.finished);
+    assert(g.waitingForNext);
 }
 
 void level7_fetch_then_merge_also_works() {
@@ -233,7 +233,7 @@ void level7_fetch_then_merge_also_works() {
     startLevel(g, 6);
     cloneAndCommit(g);
     play(g, {"git fetch", "git merge origin/main", "git push"});
-    assert(g.finished);
+    assert(g.waitingForNext);
 }
 
 void level7_teammate_pushes_only_once() {
@@ -244,13 +244,44 @@ void level7_teammate_pushes_only_once() {
     assert(g.repo.server.commits.size() == 3);  // no second teammate commit
 }
 
-void beating_last_level_finishes_game() {
+void level8_starts_forked_on_feature() {
     Game g = newGame();
-    startLevel(g, 6);
-    cloneAndCommit(g);
-    play(g, {"git pull", "git push"});
+    startLevel(g, 7);
+    assert(g.repo.head == "feature");
+    assert(!isAncestor(g.repo, g.repo.branches.at("main"), g.repo.branches.at("feature")));
+    assert(contains(currentGoal(g.levels[7], g.repo), "Step 1/2"));
+}
+
+void level8_rebase_then_fast_forward() {
+    Game g = newGame();
+    startLevel(g, 7);
+    handleInput(g, "git rebase main");
+    assert(g.tone == Tone::Normal && contains(g.message, "NEW ID"));
+    assert(contains(currentGoal(g.levels[7], g.repo), "Step 2/2"));
+    handleInput(g, "git switch main");
+    assert(!g.finished);
+    handleInput(g, "git merge feature");
+    assert(contains(g.message, "Fast-forward"));
+    assert(g.finished);
+}
+
+void level8_merge_commit_does_not_count() {
+    Game g = newGame();
+    startLevel(g, 7);
+    play(g, {"git switch main", "git merge feature"});  // merge instead of rebase
+    assert(!g.finished);
+    assert(contains(currentGoal(g.levels[7], g.repo), "reset"));
+    handleInput(g, "reset");
+    assert(contains(currentGoal(g.levels[7], g.repo), "Step 1/2"));
+}
+
+void beating_last_level_shows_the_ending() {
+    Game g = newGame();
+    startLevel(g, 7);
+    play(g, {"git rebase main", "git switch main", "git merge feature"});
     assert(g.finished);
     assert(!g.waitingForNext);
+    assert(contains(g.message, "YOU BEAT GIT QUEST!"));
     assert(contains(levelTitle(g), "free play"));
     handleInput(g, "edit a");  // commands still work afterwards
     assert(g.tone == Tone::Normal);
@@ -267,9 +298,47 @@ void full_playthrough() {
              "git merge hotfix", "git merge feature", "",
              "git remote add origin " + kYourUrl, "git push", ""});
     cloneAndCommit(g);
-    play(g, {"git pull", "git push"});
-    assert(g.current == 6);
+    play(g, {"git pull", "git push", "",
+             "git rebase main", "git switch main", "git merge feature"});
+    assert(g.current == 7);
     assert(g.finished);
+}
+
+void level_command_jumps_to_any_level() {
+    Game g = newGame();
+    handleInput(g, "level 5");
+    assert(g.current == 4);
+    assert(g.repo.branches.count("hotfix"));  // level 5's setup ran
+    assert(contains(g.message, "Level 5:"));
+    handleInput(g, "level 1");
+    assert(g.current == 0 && !g.repo.initialized);
+}
+
+void level_command_rejects_bad_numbers() {
+    Game g = newGame();
+    for (const char* bad : {"level 0", "level 9", "level abc", "level -1", "level",
+                            "level 99999999999999999999"}) {
+        handleInput(g, bad);
+        assert(g.tone == Tone::Error);
+        assert(g.current == 0);
+    }
+}
+
+void level_command_works_on_the_win_screen() {
+    Game g = newGame();
+    play(g, {"git init", "git status"});
+    assert(g.waitingForNext);
+    handleInput(g, "level 8");
+    assert(g.current == 7 && !g.waitingForNext);
+}
+
+void levels_lists_them_all() {
+    Game g = newGame();
+    handleInput(g, "level 3");
+    handleInput(g, "levels");
+    assert(contains(g.message, "1. Init"));
+    assert(contains(g.message, "> 3. History"));
+    assert(contains(g.message, "8. Rebase"));
 }
 
 void hints_come_one_at_a_time() {
@@ -344,8 +413,15 @@ int runGameTests() {
     RUN(level7_push_rejected_then_pull_then_push);
     RUN(level7_fetch_then_merge_also_works);
     RUN(level7_teammate_pushes_only_once);
-    RUN(beating_last_level_finishes_game);
+    RUN(level8_starts_forked_on_feature);
+    RUN(level8_rebase_then_fast_forward);
+    RUN(level8_merge_commit_does_not_count);
+    RUN(beating_last_level_shows_the_ending);
     RUN(full_playthrough);
+    RUN(level_command_jumps_to_any_level);
+    RUN(level_command_rejects_bad_numbers);
+    RUN(level_command_works_on_the_win_screen);
+    RUN(levels_lists_them_all);
     RUN(hints_come_one_at_a_time);
     RUN(reset_restores_level_start);
     RUN(help_goal_and_quit);

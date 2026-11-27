@@ -156,6 +156,41 @@ void fast_forward_straightens_the_picture() {
     assert(contains(g[0], "(HEAD -> main, feature)"));
 }
 
+void branch_ahead_of_unmoved_main_is_one_line() {
+    Repo r;
+    runCommand(r, "git init");
+    commitHere(r, "a");
+    runCommand(r, "git switch -c feature");
+    commitHere(r, "f");
+    auto g = graphLines(r);
+    assert(g.size() == 2);  // no fork: feature just continues main's line
+    assert(contains(g[0], "(main)"));             // label above main's commit
+    assert(contains(g[1], "(HEAD -> feature)"));
+    runCommand(r, "git switch main");
+    commitHere(r, "m");     // now main has moved too: a real fork
+    assert(graphLines(r).size() == 3);
+}
+
+void rebased_branch_is_drawn_straight() {
+    Repo r;
+    runCommand(r, "git init");
+    commitHere(r, "a");
+    runCommand(r, "git switch -c feature");
+    runCommand(r, "edit f.txt x");
+    runCommand(r, "git add f.txt");
+    runCommand(r, "git commit -m f");
+    runCommand(r, "git switch main");
+    runCommand(r, "edit m.txt y");
+    runCommand(r, "git add m.txt");
+    runCommand(r, "git commit -m m");
+    runCommand(r, "git switch feature");
+    assert(graphLines(r).size() == 3);  // forked before the rebase
+    assert(runCommand(r, "git rebase main").ok);
+    auto g = graphLines(r);
+    assert(g.size() == 2);              // one line (plus main's label above)
+    assert(contains(g[1], "(HEAD -> feature)"));
+}
+
 void goal_line_shown_only_when_given() {
     Repo r;
     assert(contains(renderScreen(r, "t", "Do the thing", plain()), "Goal: Do the thing"));
@@ -195,6 +230,8 @@ int runRenderTests() {
     RUN(two_branches_from_one_commit);
     RUN(merge_commit_joins_the_rows);
     RUN(fast_forward_straightens_the_picture);
+    RUN(branch_ahead_of_unmoved_main_is_one_line);
+    RUN(rebased_branch_is_drawn_straight);
     RUN(goal_line_shown_only_when_given);
     RUN(files_panel_shows_workdir_and_stage);
     RUN(colors_appear_only_when_on);

@@ -18,6 +18,8 @@ const char* kHelp =
     "  goal    show what to do in this level\n"
     "  hint    get a hint (type it again for more)\n"
     "  reset   restart this level\n"
+    "  levels  list every level\n"
+    "  level N jump to level N (e.g. `level 5`)\n"
     "  help    show this list\n"
     "  quit    leave the game\n"
     "Git commands:\n"
@@ -30,6 +32,7 @@ const char* kHelp =
     "  git switch <branch>       move to a branch (-c to create it too)\n"
     "  git checkout <branch>     older way to switch (-b to create)\n"
     "  git merge <branch>        bring a branch into the one you're on\n"
+    "  git rebase <branch>       replay your commits on top of a branch\n"
     "  git remote add origin <url>   connect to a server\n"
     "  git clone <url>           copy a repo from a server\n"
     "  git push                  upload your branch to origin\n"
@@ -38,6 +41,15 @@ const char* kHelp =
     "Files:\n"
     "  edit <file> [text]        create or change a file\n"
     "Tip: Up/Down arrows bring back earlier commands.";
+
+const char* kEnding =
+    "==============================================\n"
+    "        *** YOU BEAT GIT QUEST! ***\n"
+    "==============================================\n"
+    "You can now: init, add, commit, log, branch, switch, merge,\n"
+    "remote, push, fetch, pull, clone and rebase.\n"
+    "Try them for real on your next project - you're ready.\n"
+    "Keep experimenting here, replay with `level N`, or type `quit`.";
 
 void say(Game& game, const std::string& text, Tone tone) {
     game.message = text;
@@ -77,9 +89,38 @@ void winLevel(Game& game, const std::string& commandOutput) {
         text += "Press Enter to start level " + std::to_string(game.current + 2) + ".";
     } else {
         game.finished = true;
-        text += "You've beaten every level so far! Keep experimenting, or type `quit`.";
+        text += kEnding;
     }
     say(game, text, Tone::Success);
+}
+
+std::string levelList(const Game& game) {
+    std::string out = "Levels:\n";
+    for (size_t i = 0; i < game.levels.size(); i++) {
+        out += (i == game.current ? "  > " : "    ") + std::to_string(i + 1) + ". " +
+               game.levels[i].title + "\n";
+    }
+    return out + "Type `level N` to jump to one.";
+}
+
+// `level N`: jump straight to a level (1-based).
+void jumpToLevel(Game& game, const std::string& arg) {
+    size_t n = 0;
+    for (char ch : arg) {
+        if (ch < '0' || ch > '9' || n > game.levels.size()) {
+            n = 0;
+            break;
+        }
+        n = n * 10 + (ch - '0');
+    }
+    if (n < 1 || n > game.levels.size()) {
+        say(game, "There's no level '" + arg + "'. Pick 1 to " +
+                  std::to_string(game.levels.size()) + " (see `levels`).", Tone::Error);
+        return;
+    }
+    startLevel(game, n - 1);
+    say(game, "Level " + std::to_string(n) + ": " +
+              currentGoal(game.levels[game.current], game.repo), Tone::Normal);
 }
 
 // Game commands. Returns false if the line isn't one of them.
@@ -92,6 +133,8 @@ bool handleGameCommand(Game& game, const std::string& word) {
         say(game, "Goal: " + currentGoal(game.levels[game.current], game.repo), Tone::Normal);
     } else if (word == "hint") {
         showHint(game);
+    } else if (word == "levels") {
+        say(game, levelList(game), Tone::Normal);
     } else if (word == "reset") {
         startLevel(game, game.current);
         say(game, "Level restarted.", Tone::Normal);
@@ -132,6 +175,15 @@ std::string levelTitle(const Game& game) {
 void handleInput(Game& game, const std::string& line) {
     std::vector<std::string> words = tokenize(line);
 
+    // `level N` works anywhere, even on the "press Enter" screen.
+    if (!words.empty() && words[0] == "level") {
+        if (words.size() != 2) {
+            say(game, "Use `level N`, e.g. `level 5`. Type `levels` to see them all.", Tone::Error);
+        } else {
+            jumpToLevel(game, words[1]);
+        }
+        return;
+    }
     if (game.waitingForNext) {
         if (!words.empty() && (words[0] == "quit" || words[0] == "exit")) {
             game.quit = true;

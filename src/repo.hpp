@@ -68,6 +68,11 @@ Result switchBranch(Repo& repo, const std::string& name);
 // git's default "Merge branch '<branch>'".
 Result merge(Repo& repo, const std::string& branch, const std::string& message = "");
 
+// Rebase (Part 8): replays the current branch's own commits on top of
+// `onto` (a branch name, or e.g. "origin/main"). Each replayed commit is
+// a NEW commit with a new ID; the old ones are left behind.
+Result rebase(Repo& repo, const std::string& onto);
+
 // --- Helpers (also used by later parts) -------------------------------
 std::string headCommitId(const Repo& repo);  // "" if no commits yet
 FileMap headFiles(const Repo& repo);         // files in the HEAD commit

@@ -141,6 +141,11 @@ Result runGit(Repo& repo, const std::vector<std::string>& words) {
     if (sub == "commit") return runCommit(repo, words);
     if (sub == "branch") return runBranch(repo, words);
     if (sub == "merge")  return runMerge(repo, words);
+    if (sub == "rebase") {
+        if (words.size() != 3) return {false, "Use `git rebase <branch>` to replay your commits "
+                                              "on top of that branch."};
+        return rebase(repo, words[2]);
+    }
     if (sub == "remote") return runRemote(repo, words);
     if (sub == "push")   return runPush(repo, words);
     if (sub == "pull")   return runPull(repo, words);

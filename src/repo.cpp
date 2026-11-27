@@ -2,6 +2,7 @@
 
 #include "repo.hpp"
 
+#include <algorithm>
 #include <cctype>
 #include <cstdio>
 #include <functional>
@@ -505,4 +506,146 @@ Result merge(Repo& repo, const std::string& branch, const std::string& message) 
     return {true, "Merged '" + branch + "' into '" + repo.head + "' with a new merge commit " +
                   c.id + ".\nIt has TWO parents: " + ours + " (" + repo.head + ") and " + theirs +
                   " (" + branch + ")."};
+}
+
+// --- Rebase (Part 8) ------------------------------------------------------
+
+namespace {
+
+std::set<std::string> ancestorsOf(const Repo& repo, const std::string& tip) {
+    std::set<std::string> out;
+    std::vector<std::string> stack = {tip};
+    while (!stack.empty()) {
+        std::string id = stack.back();
+        stack.pop_back();
+        if (id.empty() || !out.insert(id).second) continue;
+        for (const std::string& p : repo.commits.at(id).parents) stack.push_back(p);
+    }
+    return out;
+}
+
+// Number of commits back to the first one, following the longest path.
+// Sorting by it puts parents before children.
+int depthOf(const Repo& repo, const std::string& id, std::map<std::string, int>& memo) {
+    auto it = memo.find(id);
+    if (it != memo.end()) return it->second;
+    int d = 0;
+    for (const std::string& p : repo.commits.at(id).parents) {
+        d = std::max(d, depthOf(repo, p, memo) + 1);
+    }
+    return memo[id] = d;
+}
+
+// The commits on our branch that `onto` doesn't have, oldest first.
+// Merge commits are skipped (like real git): their changes come in
+// through the commits they merged.
+std::vector<std::string> commitsToReplay(const Repo& repo, const std::string& ours,
+                                         const std::string& onto) {
+    std::set<std::string> theirs = ancestorsOf(repo, onto);
+    std::vector<std::string> list;
+    for (const std::string& id : ancestorsOf(repo, ours)) {
+        if (!theirs.count(id) && repo.commits.at(id).parents.size() < 2) list.push_back(id);
+    }
+    std::map<std::string, int> memo;
+    std::stable_sort(list.begin(), list.end(), [&](const std::string& a, const std::string& b) {
+        return depthOf(repo, a, memo) < depthOf(repo, b, memo);
+    });
+    return list;
+}
+
+}  // namespace
+
+Result rebase(Repo& repo, const std::string& onto) {
+    if (!repo.initialized) {
+        return {false, kNotARepo};
+    }
+    std::string ours = headCommitId(repo);
+    if (ours.empty()) {
+        return {false, "Make a commit first - there's nothing to rebase yet."};
+    }
+    std::string target = resolveBranch(repo, onto);
+    if (target.empty()) {
+        return {false, "No branch named '" + onto + "'. See your branches with `git branch`."};
+    }
+    if (onto == repo.head) {
+        return {false, "You're on '" + onto + "'. Switch to the branch you want to MOVE, then "
+                       "rebase it onto '" + onto + "'."};
+    }
+    if (hasUncommittedChanges(repo)) {
+        return {false, "You have uncommitted changes. Commit them before rebasing."};
+    }
+    if (isAncestor(repo, target, ours)) {
+        return {false, "Already up to date: '" + repo.head + "' is already on top of '" + onto +
+                       "'."};
+    }
+    // Nothing of our own to replay: just slide forward.
+    if (isAncestor(repo, ours, target)) {
+        const FileMap& files = repo.commits.at(target).files;
+        std::string blocked = untrackedInTheWay(repo, files);
+        if (!blocked.empty()) return {false, blocked};
+        loadFiles(repo, files);
+        repo.branches[repo.head] = target;
+        return {true, "'" + repo.head + "' had no commits of its own, so it just moved forward "
+                      "to " + target + " (a fast-forward)."};
+    }
+
+    // Replay each commit's change (its parent -> it) on top of `target`.
+    // Work on copies first, so a conflict leaves everything untouched.
+    std::vector<Commit> replayed;
+    std::vector<std::string> skipped;
+    std::string tip = target;
+    FileMap files = repo.commits.at(target).files;
+    int counterBefore = repo.commitCounter;
+    // Undo helper: forget the copies made so far.
+    auto undo = [&] {
+        for (const Commit& c : replayed) repo.commits.erase(c.id);
+        repo.commitCounter = counterBefore;
+    };
+    std::vector<std::string> olds = commitsToReplay(repo, ours, target);
+    for (const std::string& id : olds) {
+        const Commit& old = repo.commits.at(id);
+        FileMap before = old.parents.empty() ? FileMap{} : repo.commits.at(old.parents[0]).files;
+        std::vector<std::string> conflicts;
+        FileMap after = mergeFiles(before, files, old.files, conflicts);
+        if (!conflicts.empty()) {
+            undo();
+            return {false, "Rebase stopped: replaying " + old.id + " (\"" + old.message +
+                           "\") clashes with '" + onto + "' in " + conflicts[0] + ".\n"
+                           "Git Quest can't fix conflicts yet - nothing was changed."};
+        }
+        if (after == files) {  // that change is already there
+            skipped.push_back(old.id);
+            continue;
+        }
+        Commit copy;
+        copy.message = old.message;
+        copy.parents = {tip};
+        copy.files = after;
+        copy.id = makeId(repo, copy.message, tip);
+        replayed.push_back(copy);
+        tip = copy.id;
+        files = after;
+        repo.commits[copy.id] = copy;  // stored now so later IDs can't clash with it
+    }
+    std::string blocked = untrackedInTheWay(repo, files);
+    if (!blocked.empty()) {
+        undo();
+        return {false, blocked};
+    }
+
+    loadFiles(repo, files);
+    repo.branches[repo.head] = tip;
+
+    std::string out = "Rebased '" + repo.head + "' onto '" + onto + "'. Each commit was copied "
+                      "with a NEW ID:\n";
+    size_t n = 0;
+    for (const std::string& id : olds) {
+        if (std::find(skipped.begin(), skipped.end(), id) != skipped.end()) {
+            out += "  " + id + " -> (skipped, change already on " + onto + ")\n";
+        } else {
+            const Commit& c = replayed[n++];
+            out += "  " + id + " -> " + c.id + "  " + c.message + "\n";
+        }
+    }
+    return {true, out + "The old commits are left behind; nothing points at them any more."};
 }

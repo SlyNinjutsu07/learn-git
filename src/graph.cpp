@@ -146,6 +146,49 @@ void addRow(const Repo& repo, const std::string& tip, std::vector<Row>& rows,
     rows.push_back(row);
 }
 
+// If a row splits off the very LAST commit of its parent row, and it's
+// the only one splitting off there, it isn't really a fork - it just
+// continues the line. Join such rows onto their parent, e.g. after a
+// rebase, or when main hasn't moved since you branched.
+void joinStraightRows(std::vector<Row>& rows, std::map<std::string, int>& rowOf) {
+    // Parents always have a smaller index than their children.
+    for (size_t r = 1; r < rows.size(); r++) {
+        Row& row = rows[r];
+        if (row.parent < 0 || row.commits.empty()) continue;
+        Row& par = rows[row.parent];
+        if (row.forkFrom != par.commits.back()) continue;
+        int splitting = 0;
+        for (int k : par.children) splitting += rows[k].forkFrom == row.forkFrom;
+        if (splitting != 1) continue;
+
+        int into = row.parent;
+        par.commits.insert(par.commits.end(), row.commits.begin(), row.commits.end());
+        for (const std::string& c : row.commits) rowOf[c] = into;
+        par.children.erase(std::find(par.children.begin(), par.children.end(),
+                                     static_cast<int>(r)));
+        for (int k : row.children) {
+            rows[k].parent = into;
+            par.children.push_back(k);
+        }
+        row = Row{};  // now empty; removed below
+    }
+
+    // Drop the empty rows and renumber everything.
+    std::map<int, int> newIndex;
+    std::vector<Row> kept;
+    for (size_t r = 0; r < rows.size(); r++) {
+        if (rows[r].commits.empty()) continue;
+        newIndex[static_cast<int>(r)] = static_cast<int>(kept.size());
+        kept.push_back(rows[r]);
+    }
+    for (Row& row : kept) {
+        if (row.parent >= 0) row.parent = newIndex.at(row.parent);
+        for (int& k : row.children) k = newIndex.at(k);
+    }
+    for (auto& entry : rowOf) entry.second = newIndex.at(entry.second);
+    rows = kept;
+}
+
 // Fills `rowOf` (commit id -> row index) as it goes.
 std::vector<Row> buildRows(const Repo& repo, std::map<std::string, int>& rowOf) {
     std::vector<Row> rows;
@@ -161,6 +204,7 @@ std::vector<Row> buildRows(const Repo& repo, std::map<std::string, int>& rowOf) 
             if (c.parents.size() > 1) addRow(repo, c.parents[1], rows, rowOf);
         }
     }
+    joinStraightRows(rows, rowOf);
     return rows;
 }
 

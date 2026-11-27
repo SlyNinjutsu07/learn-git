@@ -469,3 +469,137 @@ int runMergeTests() {
     RUN(merge_base_is_the_split_point);
     return passed;
 }
+
+// --- rebase (Part 8) --------------------------------------------------
+namespace {
+
+// main: base, then "main 1". feature: from base, two commits of its own.
+// Returns the repo with feature checked out.
+Repo forkedRepo(std::string& f1, std::string& f2) {
+    Repo r = freshRepo();
+    commitFile(r, "a.txt", "base", "base");
+    createBranch(r, "feature");
+    switchBranch(r, "feature");
+    f1 = commitFile(r, "f.txt", "one", "feature 1");
+    f2 = commitFile(r, "f.txt", "two", "feature 2");
+    switchBranch(r, "main");
+    commitFile(r, "m.txt", "main work", "main 1");
+    switchBranch(r, "feature");
+    return r;
+}
+
+// Follows first parents from a branch tip, newest first.
+std::vector<std::string> chain(const Repo& r, const std::string& branch) {
+    std::vector<std::string> ids;
+    for (std::string id = r.branches.at(branch); !id.empty();) {
+        ids.push_back(id);
+        const Commit& c = r.commits.at(id);
+        assert(c.parents.size() <= 1);  // straight line: no merge commits
+        id = c.parents.empty() ? "" : c.parents[0];
+    }
+    return ids;
+}
+
+void rebase_makes_a_straight_line() {
+    std::string f1, f2;
+    Repo r = forkedRepo(f1, f2);
+    std::string mainTip = r.branches.at("main");
+    assert(rebase(r, "main").ok);
+    std::vector<std::string> ids = chain(r, "feature");
+    assert(ids.size() == 4);              // feature 2, feature 1, main 1, base
+    assert(ids[2] == mainTip);            // sits right on top of main
+    assert(r.branches.at("main") == mainTip);  // main didn't move
+}
+
+void rebase_keeps_messages_with_new_ids() {
+    std::string f1, f2;
+    Repo r = forkedRepo(f1, f2);
+    Result res = rebase(r, "main");
+    std::vector<std::string> ids = chain(r, "feature");
+    assert(r.commits.at(ids[0]).message == "feature 2");
+    assert(r.commits.at(ids[1]).message == "feature 1");
+    assert(ids[0] != f2 && ids[1] != f1);                 // new IDs
+    assert(contains(res.message, f1 + " -> " + ids[1]));  // old -> new shown
+    assert(contains(res.message, f2 + " -> " + ids[0]));
+}
+
+void rebase_result_has_both_sides_files() {
+    std::string f1, f2;
+    Repo r = forkedRepo(f1, f2);
+    rebase(r, "main");
+    assert(r.workdir.at("f.txt") == "two");
+    assert(r.workdir.at("m.txt") == "main work");
+    assert(r.commits.at(r.branches.at("feature")).files == r.workdir);
+    // The first replayed commit has main's file but only feature's first change.
+    const Commit& first = r.commits.at(chain(r, "feature")[1]);
+    assert(first.files.at("f.txt") == "one");
+    assert(first.files.at("m.txt") == "main work");
+}
+
+void rebase_conflict_changes_nothing() {
+    Repo r = freshRepo();
+    commitFile(r, "a.txt", "base", "base");
+    createBranch(r, "feature");
+    switchBranch(r, "feature");
+    commitFile(r, "x.txt", "ok", "feature 1");
+    std::string tip = commitFile(r, "a.txt", "feature version", "feature 2");
+    switchBranch(r, "main");
+    commitFile(r, "a.txt", "main version", "main 1");
+    switchBranch(r, "feature");
+    size_t before = r.commits.size();
+    Result res = rebase(r, "main");
+    assert(!res.ok && contains(res.message, "a.txt"));
+    assert(r.branches.at("feature") == tip);
+    assert(r.commits.size() == before);  // the half-done copy was removed
+    assert(r.workdir.at("a.txt") == "feature version");
+}
+
+void rebase_skips_changes_already_on_target() {
+    Repo r = freshRepo();
+    commitFile(r, "a.txt", "base", "base");
+    createBranch(r, "feature");
+    switchBranch(r, "feature");
+    commitFile(r, "a.txt", "same fix", "fix on feature");
+    commitFile(r, "f.txt", "new", "feature work");
+    switchBranch(r, "main");
+    commitFile(r, "a.txt", "same fix", "fix on main");
+    switchBranch(r, "feature");
+    Result res = rebase(r, "main");
+    assert(res.ok && contains(res.message, "skipped"));
+    assert(chain(r, "feature").size() == 3);  // base, fix on main, feature work
+}
+
+void rebase_up_to_date_and_fast_forward() {
+    std::string f1, f2;
+    Repo r = forkedRepo(f1, f2);
+    rebase(r, "main");
+    assert(contains(rebase(r, "main").message, "up to date"));
+    switchBranch(r, "main");
+    Result res = rebase(r, "feature");  // main has nothing of its own
+    assert(res.ok && contains(res.message, "fast-forward"));
+    assert(r.branches.at("main") == r.branches.at("feature"));
+}
+
+void rebase_errors() {
+    std::string f1, f2;
+    Repo r = forkedRepo(f1, f2);
+    assert(!rebase(r, "feature").ok);  // onto itself
+    assert(!rebase(r, "nope").ok);
+    writeFile(r, "f.txt", "unsaved");
+    assert(contains(rebase(r, "main").message, "uncommitted"));
+}
+
+}  // namespace
+
+int runRebaseTests() {
+    int passed = 0;
+    std::cout << "Rebase tests:\n";
+    RUN(rebase_makes_a_straight_line);
+    RUN(rebase_keeps_messages_with_new_ids);
+    RUN(rebase_result_has_both_sides_files);
+    RUN(rebase_conflict_changes_nothing);
+    RUN(rebase_skips_changes_already_on_target);
+    RUN(rebase_up_to_date_and_fast_forward);
+    RUN(rebase_errors);
+    return passed;
+}

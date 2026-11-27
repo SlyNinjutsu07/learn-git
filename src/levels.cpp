@@ -2,6 +2,8 @@
 
 #include "levels.hpp"
 
+#include <set>
+
 #include "remote.hpp"
 
 namespace {
@@ -335,6 +337,97 @@ Level levelPull() {
     return l;
 }
 
+// --- Rebase level ---------------------------------------------------------
+
+// Is there a merge commit anywhere in this branch's history?
+bool hasMergeCommit(const Repo& repo, const std::string& branch) {
+    std::vector<std::string> stack = {repo.branches.at(branch)};
+    std::set<std::string> seen;
+    while (!stack.empty()) {
+        std::string id = stack.back();
+        stack.pop_back();
+        if (!seen.insert(id).second) continue;
+        const Commit& c = repo.commits.at(id);
+        if (c.parents.size() > 1) return true;
+        for (const std::string& p : c.parents) stack.push_back(p);
+    }
+    return false;
+}
+
+// Is a commit with this message part of the branch's history?
+bool branchHas(const Repo& repo, const std::string& branch, const std::string& message) {
+    for (const auto& [id, c] : repo.commits) {
+        if (c.message == message && isAncestor(repo, id, repo.branches.at(branch))) return true;
+    }
+    return false;
+}
+
+const char* kSearch1 = "Add search box";
+const char* kSearch2 = "Style search box";
+const char* kMainFix = "Update footer";
+
+Level levelRebase() {
+    Level l;
+    l.title = "Rebase";
+    l.goal = "Move `feature` on top of `main` with a rebase, then bring it into `main` "
+             "without a merge commit.";
+    l.hints = {
+        "Rebase replays your branch's commits on top of another branch.",
+        "You're on `feature`. Type `git rebase main` and compare the IDs before and after.",
+        "Now `git switch main` and `git merge feature` - it will be a fast-forward.",
+        "Made a merge commit by mistake? Type `reset` and rebase first.",
+    };
+    l.lesson = "Rebase copies your commits onto a new base: same changes, NEW IDs, and a\n"
+               "straight-line history. Golden rule: only rebase commits you haven't pushed -\n"
+               "teammates may already have the old IDs.";
+    l.setup = [](Repo& repo) {
+        init(repo);
+        writeFile(repo, "index.txt", "Home page\n");
+        add(repo, "index.txt");
+        commit(repo, "Create website");
+        writeFile(repo, "footer.txt", "(c) 2025\n");
+        add(repo, "footer.txt");
+        commit(repo, "Add footer");
+
+        createBranch(repo, "feature");
+        switchBranch(repo, "feature");
+        writeFile(repo, "search.txt", "search box\n");
+        add(repo, "search.txt");
+        commit(repo, kSearch1);
+        writeFile(repo, "search.txt", "search box\nblue border\n");
+        add(repo, "search.txt");
+        commit(repo, kSearch2);
+
+        switchBranch(repo, "main");
+        writeFile(repo, "footer.txt", "(c) 2026\n");
+        add(repo, "footer.txt");
+        commit(repo, kMainFix);
+
+        switchBranch(repo, "feature");  // the player starts on feature
+    };
+    l.liveGoal = [](const Repo& repo) -> std::string {
+        if (hasMergeCommit(repo, "main") || hasMergeCommit(repo, "feature")) {
+            return "That made a merge commit, but this level wants a straight line. "
+                   "Type `reset` and rebase first.";
+        }
+        bool rebased = isAncestor(repo, repo.branches.at("main"), repo.branches.at("feature"));
+        if (!rebased) {
+            if (repo.head != "feature") return "Step 1/2: switch to `feature` (the branch to move).";
+            return "Step 1/2: on `feature`, run `git rebase main`. Watch the IDs change!";
+        }
+        if (repo.branches.at("main") != repo.branches.at("feature")) {
+            return "Step 2/2: switch to `main` and `git merge feature` - no merge commit needed.";
+        }
+        return "Done!";
+    };
+    l.isComplete = [](const Repo& repo, const std::string&) {
+        return repo.branches.at("main") == repo.branches.at("feature") &&
+               !hasMergeCommit(repo, "main") && branchHas(repo, "main", kSearch1) &&
+               branchHas(repo, "main", kSearch2) && branchHas(repo, "main", kMainFix);
+    };
+    return l;
+}
+
 }  // namespace
 
 std::string currentGoal(const Level& level, const Repo& repo) {
@@ -343,5 +436,5 @@ std::string currentGoal(const Level& level, const Repo& repo) {
 
 std::vector<Level> allLevels() {
     return {levelInit(), levelFirstCommit(), levelHistory(), levelBranches(),
-            levelMerge(), levelRemote(), levelPull()};
+            levelMerge(), levelRemote(), levelPull(), levelRebase()};
 }

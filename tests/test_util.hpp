@@ -23,6 +23,7 @@ inline bool contains(const std::string& text, const std::string& part) {
 int runRepoTests();
 int runBranchTests();
 int runMergeTests();
+int runRebaseTests();
 int runRemoteTests();
 int runCommandTests();
 int runRenderTests();
