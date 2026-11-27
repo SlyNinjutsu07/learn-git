@@ -191,6 +191,32 @@ void rebased_branch_is_drawn_straight() {
     assert(contains(g[1], "(HEAD -> feature)"));
 }
 
+void before_picture_sits_above_after_picture() {
+    Repo r;
+    runCommand(r, "git init");
+    commitHere(r, "a");
+    runCommand(r, "git switch -c feature");
+    runCommand(r, "edit f.txt x");
+    runCommand(r, "git add f.txt");
+    runCommand(r, "git commit -m f");
+    std::string oldId = headCommitId(r);
+    runCommand(r, "git switch main");
+    runCommand(r, "edit m.txt y");
+    runCommand(r, "git add m.txt");
+    runCommand(r, "git commit -m m");
+    runCommand(r, "git switch feature");
+    Repo before = r;
+    runCommand(r, "git rebase main");
+    std::string newId = headCommitId(r);
+
+    std::string screen = renderScreen(r, "t", "", plain(), &before);
+    size_t b = screen.find("Before:"), a = screen.find("After:");
+    assert(b != std::string::npos && a != std::string::npos && b < a);
+    assert(screen.find(oldId) > b && screen.find(oldId) < a);  // old ID in "Before"
+    assert(screen.find(newId) > a);                             // new ID in "After"
+    assert(!contains(renderScreen(r, "t", "", plain()), "Before:"));
+}
+
 void goal_line_shown_only_when_given() {
     Repo r;
     assert(contains(renderScreen(r, "t", "Do the thing", plain()), "Goal: Do the thing"));
@@ -232,6 +258,7 @@ int runRenderTests() {
     RUN(fast_forward_straightens_the_picture);
     RUN(branch_ahead_of_unmoved_main_is_one_line);
     RUN(rebased_branch_is_drawn_straight);
+    RUN(before_picture_sits_above_after_picture);
     RUN(goal_line_shown_only_when_given);
     RUN(files_panel_shows_workdir_and_stage);
     RUN(colors_appear_only_when_on);

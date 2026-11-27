@@ -74,9 +74,30 @@ std::string renderHistory(const Repo& repo, const RenderOptions& opts) {
         return paint("(no commits yet)", kDim, opts) + "   (" +
                paint("HEAD -> ", kCyan, opts) + paint(repo.head, kYellow, opts) + ")";
     }
+    // Commits on the server that you haven't fetched yet are drawn too, in
+    // green, so you can SEE a teammate's push. They're not in your repo
+    // yet, so we draw from a copy with them added. Your origin/main label
+    // stays put until you fetch - that's how real git works.
+    Repo view = repo;
+    GraphExtras extras;
+    extras.highlight = opts.highlight;
+    if (!repo.originUrl.empty()) {
+        for (const auto& [id, commit] : repo.server.commits) {
+            if (!view.commits.count(id)) {
+                view.commits[id] = commit;
+                extras.highlight.insert(id);
+            }
+        }
+        for (const auto& [name, tip] : repo.server.branches) {
+            if (!repo.commits.count(tip)) {
+                extras.labels.push_back({tip, "server's " + name + ", not fetched yet"});
+            }
+        }
+    }
+
     // Every line after the first needs the same indent renderScreen gives it.
     std::string out;
-    for (const std::string& line : drawGraph(repo, opts.color)) {
+    for (const std::string& line : drawGraph(view, opts.color, extras)) {
         out += (out.empty() ? "" : "\n  ") + line;
     }
     out += "\n  HEAD: " + paint(repo.head, kYellow, opts) + " at " + headId +
@@ -85,7 +106,7 @@ std::string renderHistory(const Repo& repo, const RenderOptions& opts) {
 }
 
 std::string renderScreen(const Repo& repo, const std::string& title, const std::string& goal,
-                         const RenderOptions& opts) {
+                         const RenderOptions& opts, const Repo* before) {
     std::string out;
     out += " " + paint(title, kCyan, opts) + "\n";
     if (!goal.empty()) {
@@ -98,6 +119,15 @@ std::string renderScreen(const Repo& repo, const std::string& title, const std::
         out += renderServer(repo, opts);
     }
     out += "\n";
+    if (before) {
+        // Both pictures put commits in the same columns, so the commits they
+        // share line up and the moved ones stand out.
+        out += "  " + paint("Before:", kDim, opts) + "\n";
+        for (const std::string& line : drawGraph(*before, opts.color)) {
+            out += "  " + line + "\n";
+        }
+        out += "  " + paint("After:", kDim, opts) + "\n";
+    }
     out += "  " + renderHistory(repo, opts) + "\n";
     out += kDivider;
     return out;

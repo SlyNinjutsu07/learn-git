@@ -174,6 +174,8 @@ std::string levelTitle(const Game& game) {
 
 void handleInput(Game& game, const std::string& line) {
     std::vector<std::string> words = tokenize(line);
+    game.showBefore = false;  // the before/after view lasts one screen
+    game.justFetched.clear();  // so does the "just fetched" highlight
 
     // `level N` works anywhere, even on the "press Enter" screen.
     if (!words.empty() && words[0] == "level") {
@@ -202,11 +204,26 @@ void handleInput(Game& game, const std::string& line) {
         return;
     }
 
+    std::string name = commandName(line);
+    bool isRebase = name == "git rebase";
+    if (isRebase) game.before = game.repo;  // snapshot for the before/after view
+    bool downloads = name == "git fetch" || name == "git pull";
+    std::set<std::string> hadBefore;
+    if (downloads) {
+        for (const auto& entry : game.repo.commits) hadBefore.insert(entry.first);
+    }
     Result r = runCommand(game.repo, line);
+    if (downloads) {  // a pull can fail at the merge step after fetching
+        for (const auto& entry : game.repo.commits) {
+            if (!hadBefore.count(entry.first)) game.justFetched.insert(entry.first);
+        }
+    }
     if (!r.ok) {
         say(game, r.message, Tone::Error);
         return;
     }
+    // A rebase that only slid forward has nothing interesting to compare.
+    game.showBefore = isRebase && r.message.find("NEW ID") != std::string::npos;
     const Level& level = game.levels[game.current];
     if (!game.finished && level.afterCommand) {
         std::string event = level.afterCommand(game.repo, commandName(line));
@@ -223,8 +240,8 @@ int runGame() {
     // Colors and screen clearing only make sense in a real terminal.
     // Setting NO_COLOR=1 turns them off too.
     bool interactive = isatty(STDOUT_FILENO) && std::getenv("NO_COLOR") == nullptr;
-    RenderOptions opts;
-    opts.color = interactive;
+    RenderOptions baseOpts;
+    baseOpts.color = interactive;
 
     Game game = newGame();
     LineEditor editor;  // keeps command history between lines
@@ -234,8 +251,11 @@ int runGame() {
         if (interactive) {
             std::cout << "\033[2J\033[H";  // clear screen, cursor to top
         }
+        RenderOptions opts = baseOpts;
+        opts.highlight = game.justFetched;
         std::cout << renderScreen(game.repo, levelTitle(game),
-                                  currentGoal(game.levels[game.current], game.repo), opts);
+                                  currentGoal(game.levels[game.current], game.repo), opts,
+                                  game.showBefore ? &game.before : nullptr);
         if (!game.message.empty()) {
             const char* color = game.tone == Tone::Error     ? "\033[31m"
                                 : game.tone == Tone::Success ? "\033[32m"

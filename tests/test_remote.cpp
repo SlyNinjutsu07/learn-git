@@ -183,10 +183,11 @@ void drawing_shows_origin_and_server() {
     commitFile(r, "c.txt", "mine", "my work");
     fetch(r);
     // main and origin/main have each got a commit the other hasn't: 2 rows.
+    // origin/main is the top line; your main branches off below it.
     std::vector<std::string> g = drawGraph(r, false);
     assert(g.size() == 3);
-    assert(contains(g[0], "(HEAD -> main)"));
-    assert(contains(g[2], "(origin/main)"));
+    assert(contains(g[0], "(origin/main)"));
+    assert(contains(g[2], "└───── ") && contains(g[2], "(HEAD -> main)"));
     RenderOptions plain;
     plain.color = false;
     std::string screen = renderScreen(r, "t", "", plain);
@@ -207,6 +208,67 @@ void merged_commits_stay_drawn_without_a_label() {
     assert(contains(g[0], "(HEAD -> main, origin/main)"));
     assert(contains(g[1], "┌") && contains(g[1], "┘"));  // merge line
     assert(contains(g[2], theirs));       // the teammate's commit is shown
+}
+
+void unfetched_server_commits_show_as_green_fork() {
+    Repo r = connectedRepo();
+    push(r, "");
+    std::string known = r.remoteBranches.at("main");
+    commitFile(r, "c.txt", "mine", "my work");
+    otherPersonPushes(r, "b.txt", "their work");  // we haven't fetched
+    std::string theirs = r.server.branches.at("main");
+    assert(r.commits.count(theirs) == 0);         // not in our repo...
+
+    RenderOptions plain;
+    plain.color = false;
+    std::string h = renderHistory(r, plain);      // ...but it is drawn
+    assert(contains(h, theirs + "   (server's main, not fetched yet)"));
+    assert(contains(h, "(origin/main)"));          // origin/main didn't move
+    assert(r.remoteBranches.at("main") == known);
+
+    RenderOptions color;
+    assert(contains(renderHistory(r, color), "\033[32m" + theirs + "\033[0m"));  // green
+
+    fetch(r);  // now origin/main knows, and the "not fetched" label goes
+    assert(!contains(renderHistory(r, plain), "not fetched"));
+}
+
+void server_line_on_top_and_local_main_branches_off() {
+    Repo r = connectedRepo();
+    push(r, "");
+    std::string shared = r.branches.at("main");
+    std::string mine = commitFile(r, "c.txt", "mine", "my work");
+    otherPersonPushes(r, "b.txt", "their work");
+    std::string theirs = r.server.branches.at("main");
+
+    RenderOptions plain;
+    plain.color = false;
+    std::string h = renderHistory(r, plain);
+    // Top line: shared history, then the teammate's commit (not fetched).
+    size_t top = h.find(shared + " ── " + theirs);
+    size_t below = h.find("└───── " + mine + "   (HEAD -> main)");
+    assert(top != std::string::npos && below != std::string::npos && top < below);
+}
+
+void unpushed_local_commit_stays_one_line() {
+    Repo r = connectedRepo();
+    push(r, "");
+    std::string shared = r.branches.at("main");
+    std::string mine = commitFile(r, "c.txt", "mine", "my work");
+    std::vector<std::string> g = drawGraph(r, false);
+    assert(g.size() == 2);  // origin/main's label above, then one straight line
+    assert(contains(g[0], "(origin/main)"));
+    assert(contains(g[1], shared + " ── " + mine + "   (HEAD -> main)"));
+}
+
+void highlight_option_paints_commits_green() {
+    Repo r = connectedRepo();
+    std::string id = r.branches.at("main");
+    RenderOptions color;
+    color.highlight.insert(id);
+    assert(contains(renderHistory(r, color), "\033[32m" + id + "\033[0m"));
+    color.highlight.clear();
+    assert(!contains(renderHistory(r, color), "\033[32m" + id));
 }
 
 void no_server_panel_in_levels_without_one() {
@@ -235,6 +297,10 @@ int runRemoteTests() {
     RUN(typed_remote_commands);
     RUN(drawing_shows_origin_and_server);
     RUN(merged_commits_stay_drawn_without_a_label);
+    RUN(unfetched_server_commits_show_as_green_fork);
+    RUN(server_line_on_top_and_local_main_branches_off);
+    RUN(unpushed_local_commit_stays_one_line);
+    RUN(highlight_option_paints_commits_green);
     RUN(no_server_panel_in_levels_without_one);
     return passed;
 }

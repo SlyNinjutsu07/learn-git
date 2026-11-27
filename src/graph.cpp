@@ -69,11 +69,16 @@ struct Piece {
 };
 
 // Local branches in yellow, remote-tracking ones (origin/...) in red.
-std::vector<Piece> labelPieces(const Repo& repo, const std::string& id) {
+std::vector<Piece> labelPieces(const Repo& repo, const std::string& id,
+                               const GraphExtras& extras) {
     std::vector<std::string> names = branchesAt(repo, id);
     size_t localCount = names.size();
     for (const auto& [name, tip] : repo.remoteBranches) {
         if (tip == id) names.push_back("origin/" + name);
+    }
+    size_t remoteEnd = names.size();
+    for (const auto& [tip, text] : extras.labels) {
+        if (tip == id) names.push_back(text);
     }
     std::vector<Piece> pieces;
     if (names.empty()) return pieces;
@@ -81,7 +86,8 @@ std::vector<Piece> labelPieces(const Repo& repo, const std::string& id) {
     for (size_t i = 0; i < names.size(); i++) {
         if (i > 0) pieces.push_back({", ", nullptr});
         if (i < localCount && names[i] == repo.head) pieces.push_back({"HEAD -> ", color::kCyan});
-        pieces.push_back({names[i], i < localCount ? color::kYellow : color::kRed});
+        const char* c = i < localCount ? color::kYellow : i < remoteEnd ? color::kRed : color::kGreen;
+        pieces.push_back({names[i], c});
     }
     pieces.push_back({")", nullptr});
     return pieces;
@@ -111,15 +117,22 @@ int depthOf(const Repo& repo, const std::string& id, std::map<std::string, int>&
     return memo[id] = d;
 }
 
-// The tips to draw rows for: main first, then the other local branches
-// alphabetically, then remote-tracking branches like origin/main.
-std::vector<std::string> rowTips(const Repo& repo) {
+// The tips to draw rows for, in priority order. The first one becomes the
+// top line ("the trunk") and the rest branch off it. The server's side
+// goes first - commits not fetched yet, then origin/main - so when the
+// shared history moves ahead, YOUR main is the one drawn branching off.
+// Then local main, the other local branches, and other origin/... ones.
+std::vector<std::string> rowTips(const Repo& repo, const GraphExtras& extras) {
     std::vector<std::string> tips;
+    for (const auto& entry : extras.labels) tips.push_back(entry.first);
+    if (repo.remoteBranches.count("main")) tips.push_back(repo.remoteBranches.at("main"));
     if (repo.branches.count("main")) tips.push_back(repo.branches.at("main"));
     for (const auto& [name, tip] : repo.branches) {
         if (name != "main") tips.push_back(tip);
     }
-    for (const auto& entry : repo.remoteBranches) tips.push_back(entry.second);
+    for (const auto& [name, tip] : repo.remoteBranches) {
+        if (name != "main") tips.push_back(tip);
+    }
     return tips;
 }
 
@@ -190,9 +203,10 @@ void joinStraightRows(std::vector<Row>& rows, std::map<std::string, int>& rowOf)
 }
 
 // Fills `rowOf` (commit id -> row index) as it goes.
-std::vector<Row> buildRows(const Repo& repo, std::map<std::string, int>& rowOf) {
+std::vector<Row> buildRows(const Repo& repo, const GraphExtras& extras,
+                           std::map<std::string, int>& rowOf) {
     std::vector<Row> rows;
-    for (const std::string& tip : rowTips(repo)) {
+    for (const std::string& tip : rowTips(repo, extras)) {
         addRow(repo, tip, rows, rowOf);
     }
     // A merged branch may have no label left (e.g. after pull + push, main
@@ -247,24 +261,30 @@ struct Layout {
 std::string toString(const Line& line, bool useColor) {
     int end = static_cast<int>(line.size());
     while (end > 0 && line[end - 1].glyph == " ") end--;  // trim right
+    // Only switch colors where they change, not on every character.
     std::string out;
+    const char* current = nullptr;
     for (int i = 0; i < end; i++) {
-        bool painted = useColor && line[i].color;
-        if (painted) out += line[i].color;
+        const char* want = useColor ? line[i].color : nullptr;
+        if (want != current) {
+            if (current) out += color::kReset;
+            if (want) out += want;
+            current = want;
+        }
         out += line[i].glyph;
-        if (painted) out += color::kReset;
     }
+    if (current) out += color::kReset;
     return out;
 }
 
 }  // namespace
 
-std::vector<std::string> drawGraph(const Repo& repo, bool useColor) {
+std::vector<std::string> drawGraph(const Repo& repo, bool useColor, const GraphExtras& extras) {
     std::map<std::string, int> depth;
     for (const auto& entry : repo.commits) depthOf(repo, entry.first, depth);
 
     std::map<std::string, int> rowOf;
-    std::vector<Row> rows = buildRows(repo, rowOf);
+    std::vector<Row> rows = buildRows(repo, extras, rowOf);
     if (rows.empty()) return {};
 
     std::vector<int> order;
@@ -291,7 +311,7 @@ std::vector<std::string> drawGraph(const Repo& repo, bool useColor) {
         // lines above it, so they don't push the commits out of line.
         std::vector<Line> labelLines;
         for (size_t i = 0; i + 1 < row.commits.size(); i++) {
-            std::vector<Piece> pieces = labelPieces(repo, row.commits[i]);
+            std::vector<Piece> pieces = labelPieces(repo, row.commits[i], extras);
             if (pieces.empty() || depth[row.commits[i]] < layout.minDepth) continue;
             int col = layout.col(depth[row.commits[i]]);
             int width = piecesWidth(pieces);
@@ -324,14 +344,14 @@ std::vector<std::string> drawGraph(const Repo& repo, bool useColor) {
                 bool joinsFork = forkShown && line[prevEnd].glyph == "└";
                 putDashes(line, prevEnd + 1, col, joinsFork);
             }
-            putText(line, col, id);
+            putText(line, col, id, extras.highlight.count(id) ? color::kGreen : nullptr);
             prevEnd = col + 3;
         }
         if (prevEnd < 0) {  // every commit in this row is hidden
             putText(line, 0, "...", color::kDim);
             prevEnd = 2;
         }
-        std::vector<Piece> tip = labelPieces(repo, row.commits.back());
+        std::vector<Piece> tip = labelPieces(repo, row.commits.back(), extras);
         putPieces(line, prevEnd + 4, tip);
 
         lineOfRow[r] = static_cast<int>(lines.size());

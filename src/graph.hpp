@@ -10,10 +10,21 @@
 
 #pragma once
 
+#include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "repo.hpp"
 
+// Optional extras for the picture.
+struct GraphExtras {
+    std::set<std::string> highlight;  // commit IDs drawn in green ("new!")
+    // Extra green labels as (commit id, text). Each also gets a row, like a
+    // branch does. Used for server commits you haven't fetched yet.
+    std::vector<std::pair<std::string, std::string>> labels;
+};
+
 // One string per screen line. `color` turns ANSI colors on.
-std::vector<std::string> drawGraph(const Repo& repo, bool color);
+std::vector<std::string> drawGraph(const Repo& repo, bool color,
+                                   const GraphExtras& extras = GraphExtras{});

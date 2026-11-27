@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <set>
 #include <string>
 #include <vector>
 
@@ -22,6 +23,15 @@ struct Game {
     bool quit = false;
     std::string message;          // shown under the screen
     Tone tone = Tone::Normal;
+
+    // Right after a rebase: the repo as it was, so the screen can show
+    // "Before:" and "After:" pictures. Cleared by the next input.
+    bool showBefore = false;
+    Repo before;
+
+    // Commits that just arrived from the server (fetch/pull), drawn in
+    // green for one screen. Cleared by the next input.
+    std::set<std::string> justFetched;
 };
 
 Game newGame();

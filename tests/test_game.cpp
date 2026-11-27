@@ -213,6 +213,31 @@ void level7_teammate_pushes_after_your_commit() {
     assert(contains(currentGoal(level, g.repo), "Step 3/4"));
 }
 
+void level7_teammate_message_names_both_ids() {
+    Game g = newGame();
+    startLevel(g, 6);
+    play(g, {"git clone " + kTeamUrl, "edit about.txt", "git add about.txt"});
+    std::string oldTip = g.repo.server.branches.at("main");
+    handleInput(g, "git commit -m mine");
+    std::string newTip = g.repo.server.branches.at("main");
+    assert(contains(g.message, "moved from " + oldTip + " to " + newTip));
+    assert(contains(g.message, "origin/main still says " + oldTip));
+    assert(g.repo.remoteBranches.at("main") == oldTip);  // honest: not moved yet
+}
+
+void fetched_commits_are_highlighted_for_one_screen() {
+    Game g = newGame();
+    startLevel(g, 6);
+    cloneAndCommit(g);
+    std::string teammate = g.repo.server.branches.at("main");
+    handleInput(g, "git fetch");
+    assert(g.justFetched.size() == 1 && g.justFetched.count(teammate));
+    handleInput(g, "git status");
+    assert(g.justFetched.empty());
+    handleInput(g, "git fetch");  // nothing new this time
+    assert(g.justFetched.empty());
+}
+
 void level7_push_rejected_then_pull_then_push() {
     Game g = newGame();
     startLevel(g, 6);
@@ -273,6 +298,20 @@ void level8_merge_commit_does_not_count() {
     assert(contains(currentGoal(g.levels[7], g.repo), "reset"));
     handleInput(g, "reset");
     assert(contains(currentGoal(g.levels[7], g.repo), "Step 1/2"));
+}
+
+void rebase_shows_before_and_after_for_one_screen() {
+    Game g = newGame();
+    startLevel(g, 7);
+    std::string oldTip = g.repo.branches.at("feature");
+    handleInput(g, "git rebase main");
+    assert(g.showBefore);
+    assert(g.before.branches.at("feature") == oldTip);   // snapshot is the old state
+    assert(g.repo.branches.at("feature") != oldTip);
+    handleInput(g, "git status");
+    assert(!g.showBefore);                               // gone on the next input
+    handleInput(g, "git rebase nope");
+    assert(!g.showBefore);                               // failed rebase: no view
 }
 
 void beating_last_level_shows_the_ending() {
@@ -410,12 +449,15 @@ int runGameTests() {
     RUN(level6_add_remote_then_push);
     RUN(level6_wrong_url_is_explained);
     RUN(level7_teammate_pushes_after_your_commit);
+    RUN(level7_teammate_message_names_both_ids);
+    RUN(fetched_commits_are_highlighted_for_one_screen);
     RUN(level7_push_rejected_then_pull_then_push);
     RUN(level7_fetch_then_merge_also_works);
     RUN(level7_teammate_pushes_only_once);
     RUN(level8_starts_forked_on_feature);
     RUN(level8_rebase_then_fast_forward);
     RUN(level8_merge_commit_does_not_count);
+    RUN(rebase_shows_before_and_after_for_one_screen);
     RUN(beating_last_level_shows_the_ending);
     RUN(full_playthrough);
     RUN(level_command_jumps_to_any_level);

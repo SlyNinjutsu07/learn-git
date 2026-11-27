@@ -314,9 +314,16 @@ Level levelPull() {
     // Once you've committed, the teammate pushes something new.
     l.afterCommand = [](Repo& repo, const std::string&) -> std::string {
         if (!haveOwnCommit(repo) || teammatePushed(repo)) return "";
+        std::string oldTip = repo.server.branches.at("main");
         teammateCommits(repo.server, "contact.txt", "email us\n", kTeammateMessage);
-        return "*** Meanwhile, your teammate pushed a new commit to the server! ***\n"
-               "Look at 'On server' - but your origin/main doesn't know yet.";
+        std::string newTip = repo.server.branches.at("main");
+        std::string known = repo.remoteBranches.count("main") ? repo.remoteBranches.at("main")
+                                                              : oldTip;
+        return "*** Meanwhile, your teammate pushed " + newTip + " to the server! ***\n"
+               "The server's main moved from " + oldTip + " to " + newTip +
+               " (drawn in green: a new fork).\n"
+               "Your origin/main still says " + known + " - your repo won't know about " +
+               newTip + " until you `git fetch`.";
     };
     l.liveGoal = [](const Repo& repo) -> std::string {
         if (!repo.initialized) {
