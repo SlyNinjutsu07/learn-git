@@ -2,8 +2,10 @@
 
 #include "repo.hpp"
 
+#include <cctype>
 #include <cstdio>
 #include <functional>
+#include <set>
 
 namespace {
 
@@ -148,8 +150,9 @@ Result log(const Repo& repo) {
     while (!id.empty()) {
         const Commit& c = repo.commits.at(id);
         out += c.id + "  " + c.message;
-        if (id == headCommitId(repo)) {
-            out += "  (HEAD -> " + repo.head + ")";
+        std::string label = branchLabel(repo, id);
+        if (!label.empty()) {
+            out += "  " + label;
         }
         out += "\n";
         id = c.parents.empty() ? "" : c.parents[0];
@@ -192,4 +195,155 @@ Result status(const Repo& repo) {
         out += "Untracked files (use `git add` to track):\n" + untracked;
     }
     return {true, out};
+}
+
+// --- Branches -----------------------------------------------------------
+
+namespace {
+
+// Git allows lots of names; we keep it simple: letters, digits, - _ . /
+bool validBranchName(const std::string& name) {
+    if (name.empty() || name[0] == '-' || name[0] == '.' || name == "HEAD") {
+        return false;
+    }
+    for (char ch : name) {
+        bool ok = std::isalnum(static_cast<unsigned char>(ch)) || ch == '-' || ch == '_' ||
+                  ch == '.' || ch == '/';
+        if (!ok) return false;
+    }
+    return true;
+}
+
+}  // namespace
+
+bool hasUncommittedChanges(const Repo& repo) {
+    if (!repo.staged.empty()) {
+        return true;
+    }
+    FileMap head = headFiles(repo);
+    for (const auto& [file, content] : head) {
+        auto it = repo.workdir.find(file);
+        if (it == repo.workdir.end() || it->second != content) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool isAncestor(const Repo& repo, const std::string& ancestor, const std::string& descendant) {
+    // Walk every parent (merge commits have two) looking for `ancestor`.
+    std::vector<std::string> toVisit = {descendant};
+    std::set<std::string> seen;
+    while (!toVisit.empty()) {
+        std::string id = toVisit.back();
+        toVisit.pop_back();
+        if (id == ancestor) return true;
+        if (id.empty() || !seen.insert(id).second) continue;
+        for (const std::string& p : repo.commits.at(id).parents) {
+            toVisit.push_back(p);
+        }
+    }
+    return false;
+}
+
+std::vector<std::string> branchesAt(const Repo& repo, const std::string& commitId) {
+    std::vector<std::string> names;
+    for (const auto& [name, id] : repo.branches) {
+        if (id != commitId) continue;
+        if (name == repo.head) {
+            names.insert(names.begin(), name);
+        } else {
+            names.push_back(name);
+        }
+    }
+    return names;
+}
+
+std::string branchLabel(const Repo& repo, const std::string& commitId) {
+    std::vector<std::string> names = branchesAt(repo, commitId);
+    if (names.empty()) return "";
+    std::string out = "(";
+    for (size_t i = 0; i < names.size(); i++) {
+        if (i > 0) out += ", ";
+        if (names[i] == repo.head) out += "HEAD -> ";
+        out += names[i];
+    }
+    return out + ")";
+}
+
+Result createBranch(Repo& repo, const std::string& name) {
+    if (!repo.initialized) {
+        return {false, kNotARepo};
+    }
+    if (!validBranchName(name)) {
+        return {false, "'" + name + "' isn't a good branch name. Use letters, numbers, - or _."};
+    }
+    if (repo.branches.count(name)) {
+        return {false, "A branch named '" + name + "' already exists."};
+    }
+    std::string tip = headCommitId(repo);
+    if (tip.empty()) {
+        return {false, "Make a commit first - a branch is a label that points at a commit."};
+    }
+    repo.branches[name] = tip;
+    return {true, "Created branch '" + name + "' at " + tip +
+                  ". You're still on '" + repo.head + "' - use `git switch " + name + "` to move."};
+}
+
+Result listBranches(const Repo& repo) {
+    if (!repo.initialized) {
+        return {false, kNotARepo};
+    }
+    if (repo.branches.empty()) {
+        return {true, "* " + repo.head + "  (no commits yet)\n"};
+    }
+    std::string out;
+    for (const auto& [name, id] : repo.branches) {
+        out += (name == repo.head ? "* " : "  ") + name + "  " + id + "\n";
+    }
+    return {true, out};
+}
+
+Result switchBranch(Repo& repo, const std::string& name) {
+    if (!repo.initialized) {
+        return {false, kNotARepo};
+    }
+    if (name == repo.head) {
+        return {false, "Already on '" + name + "'."};
+    }
+    auto target = repo.branches.find(name);
+    if (target == repo.branches.end()) {
+        if (repo.commits.count(name)) {
+            return {false, "That's a commit ID. In this game you can only switch to branches."};
+        }
+        return {false, "No branch named '" + name + "'. Create it with `git branch " + name + "`."};
+    }
+
+    // Same commit: only the HEAD label moves, so uncommitted work is safe.
+    if (target->second == headCommitId(repo)) {
+        repo.head = name;
+        return {true, "Switched to branch '" + name + "'."};
+    }
+    if (hasUncommittedChanges(repo)) {
+        return {false, "You have uncommitted changes. Commit them first so they aren't lost "
+                       "when the files change."};
+    }
+
+    // Swap the tracked files for the target's; untracked files stay put.
+    FileMap oldFiles = headFiles(repo);
+    const FileMap& newFiles = repo.commits.at(target->second).files;
+    for (const auto& [file, content] : newFiles) {
+        if (repo.workdir.count(file) && !oldFiles.count(file)) {
+            return {false, "Untracked file '" + file + "' would be overwritten. Add and commit "
+                           "it, or rename it, first."};
+        }
+    }
+    for (const auto& [file, content] : oldFiles) {
+        repo.workdir.erase(file);
+    }
+    for (const auto& [file, content] : newFiles) {
+        repo.workdir[file] = content;
+    }
+    repo.head = name;
+    return {true, "Switched to branch '" + name + "'. Your files now match " + target->second + "."};
 }

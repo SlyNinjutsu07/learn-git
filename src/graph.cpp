@@ -1,0 +1,274 @@
+// Git Quest - commit graph drawing. See graph.hpp for the overview.
+//
+// How it works:
+//  1. Give every commit a depth (0 for the first commit, parent + 1).
+//  2. Split commits into rows: walk each branch back from its tip until
+//     reaching a commit that already has a row. Those commits get a new
+//     row that "forks" from the commit where the walk stopped.
+//  3. Order rows so each row comes right under the row it forked from.
+//  4. Paint everything onto a grid of character cells, then turn the
+//     grid into strings.
+
+#include "graph.hpp"
+
+#include <algorithm>
+#include <map>
+
+#include "colors.hpp"
+
+namespace {
+
+const int kStep = 8;            // width of "a1f3 ── "
+const int kMaxShownDepths = 6;  // older commits are shown as "..."
+
+struct Row {
+    std::vector<std::string> commits;  // oldest first
+    std::string forkFrom;              // commit this row splits off from ("" = none)
+    int parent = -1;                   // index of the row it splits off from
+    std::vector<int> children;
+};
+
+// --- The grid ---------------------------------------------------------
+struct Cell {
+    std::string glyph = " ";  // one character (may be several UTF-8 bytes)
+    const char* color = nullptr;
+};
+using Line = std::vector<Cell>;
+
+void put(Line& line, int col, const std::string& glyph, const char* color = nullptr) {
+    if (static_cast<int>(line.size()) <= col) line.resize(col + 1);
+    line[col] = {glyph, color};
+}
+
+// Writes plain ASCII text one character per cell.
+void putText(Line& line, int col, const std::string& text, const char* color = nullptr) {
+    for (size_t i = 0; i < text.size(); i++) {
+        put(line, col + static_cast<int>(i), std::string(1, text[i]), color);
+    }
+}
+
+bool isBlank(const Line& line, int from, int to) {
+    for (int c = from; c < to && c < static_cast<int>(line.size()); c++) {
+        if (line[c].glyph != " ") return false;
+    }
+    return true;
+}
+
+// " ──── " between two things: a space, dashes, a space. With
+// `joined`, the dashes start right away so they connect to a "└".
+void putDashes(Line& line, int from, int to, bool joined = false) {
+    put(line, from, joined ? "─" : " ");
+    for (int c = from + 1; c < to - 1; c++) put(line, c, "─");
+    put(line, to - 1, " ");
+}
+
+// --- Labels like "(HEAD -> main, feature)" ------------------------------
+struct Piece {
+    std::string text;
+    const char* color;
+};
+
+std::vector<Piece> labelPieces(const Repo& repo, const std::string& id) {
+    std::vector<std::string> names = branchesAt(repo, id);
+    std::vector<Piece> pieces;
+    if (names.empty()) return pieces;
+    pieces.push_back({"(", nullptr});
+    for (size_t i = 0; i < names.size(); i++) {
+        if (i > 0) pieces.push_back({", ", nullptr});
+        if (names[i] == repo.head) pieces.push_back({"HEAD -> ", color::kCyan});
+        pieces.push_back({names[i], color::kYellow});
+    }
+    pieces.push_back({")", nullptr});
+    return pieces;
+}
+
+int piecesWidth(const std::vector<Piece>& pieces) {
+    int w = 0;
+    for (const Piece& p : pieces) w += static_cast<int>(p.text.size());
+    return w;
+}
+
+void putPieces(Line& line, int col, const std::vector<Piece>& pieces) {
+    for (const Piece& p : pieces) {
+        putText(line, col, p.text, p.color);
+        col += static_cast<int>(p.text.size());
+    }
+}
+
+// --- Steps 1-3: depths and rows ----------------------------------------
+int depthOf(const Repo& repo, const std::string& id, std::map<std::string, int>& memo) {
+    auto it = memo.find(id);
+    if (it != memo.end()) return it->second;
+    int d = 0;
+    for (const std::string& p : repo.commits.at(id).parents) {
+        d = std::max(d, depthOf(repo, p, memo) + 1);
+    }
+    return memo[id] = d;
+}
+
+// main first, then the other branches alphabetically.
+std::vector<std::string> branchOrder(const Repo& repo) {
+    std::vector<std::string> names;
+    if (repo.branches.count("main")) names.push_back("main");
+    for (const auto& entry : repo.branches) {
+        if (entry.first != "main") names.push_back(entry.first);
+    }
+    return names;
+}
+
+std::vector<Row> buildRows(const Repo& repo) {
+    std::vector<Row> rows;
+    std::map<std::string, int> rowOf;  // commit id -> row index
+    for (const std::string& name : branchOrder(repo)) {
+        Row row;
+        std::string id = repo.branches.at(name);
+        while (!id.empty() && !rowOf.count(id)) {
+            row.commits.push_back(id);
+            const Commit& c = repo.commits.at(id);
+            id = c.parents.empty() ? "" : c.parents[0];
+        }
+        if (row.commits.empty()) continue;  // tip already drawn: label only
+        std::reverse(row.commits.begin(), row.commits.end());
+        row.forkFrom = id;
+        int index = static_cast<int>(rows.size());
+        if (!id.empty()) {
+            row.parent = rowOf[id];
+            rows[row.parent].children.push_back(index);
+        }
+        for (const std::string& c : row.commits) rowOf[c] = index;
+        rows.push_back(row);
+    }
+    return rows;
+}
+
+// Each row goes right under its parent. Children that fork further right
+// go first, so the vertical lines of later rows never cross a commit.
+void orderRows(const std::vector<Row>& rows, int index, std::map<std::string, int>& depth,
+               std::vector<int>& out) {
+    out.push_back(index);
+    std::vector<int> kids = rows[index].children;
+    std::stable_sort(kids.begin(), kids.end(), [&](int a, int b) {
+        return depth[rows[a].forkFrom] > depth[rows[b].forkFrom];
+    });
+    for (int k : kids) orderRows(rows, k, depth, out);
+}
+
+// --- Step 4: painting ----------------------------------------------------
+struct Layout {
+    int minDepth = 0;  // commits shallower than this are hidden
+    int offset = 0;    // room for "... ── " when commits are hidden
+    int col(int depth) const { return offset + (depth - minDepth) * kStep; }
+};
+
+std::string toString(const Line& line, bool useColor) {
+    int end = static_cast<int>(line.size());
+    while (end > 0 && line[end - 1].glyph == " ") end--;  // trim right
+    std::string out;
+    for (int i = 0; i < end; i++) {
+        bool painted = useColor && line[i].color;
+        if (painted) out += line[i].color;
+        out += line[i].glyph;
+        if (painted) out += color::kReset;
+    }
+    return out;
+}
+
+}  // namespace
+
+std::vector<std::string> drawGraph(const Repo& repo, bool useColor) {
+    std::map<std::string, int> depth;
+    for (const auto& entry : repo.commits) depthOf(repo, entry.first, depth);
+
+    std::vector<Row> rows = buildRows(repo);
+    if (rows.empty()) return {};
+
+    std::vector<int> order;
+    for (int i = 0; i < static_cast<int>(rows.size()); i++) {
+        if (rows[i].parent == -1) orderRows(rows, i, depth, order);
+    }
+
+    Layout layout;
+    int maxDepth = 0;
+    for (const Row& r : rows) {
+        for (const std::string& c : r.commits) maxDepth = std::max(maxDepth, depth[c]);
+    }
+    layout.minDepth = std::max(0, maxDepth - (kMaxShownDepths - 1));
+    layout.offset = layout.minDepth > 0 ? 7 : 0;  // "... ── " is 7 wide
+
+    std::vector<Line> lines;
+    std::map<int, int> lineOfRow;  // row index -> its line in `lines`
+
+    for (int r : order) {
+        const Row& row = rows[r];
+        if (!lines.empty()) lines.push_back(Line{});  // gap for the "│" line
+
+        // Labels for branches pointing at the middle of this row go on
+        // lines above it, so they don't push the commits out of line.
+        std::vector<Line> labelLines;
+        for (size_t i = 0; i + 1 < row.commits.size(); i++) {
+            std::vector<Piece> pieces = labelPieces(repo, row.commits[i]);
+            if (pieces.empty() || depth[row.commits[i]] < layout.minDepth) continue;
+            int col = layout.col(depth[row.commits[i]]);
+            int width = piecesWidth(pieces);
+            size_t li = 0;
+            while (li < labelLines.size() && !isBlank(labelLines[li], col - 1, col + width + 1)) li++;
+            if (li == labelLines.size()) labelLines.push_back(Line{});
+            putPieces(labelLines[li], col, pieces);
+        }
+        for (auto it = labelLines.rbegin(); it != labelLines.rend(); ++it) lines.push_back(*it);
+
+        Line line;
+        int prevEnd = -1;  // last column used so far on this line
+        bool forkShown = !row.forkFrom.empty() && depth[row.forkFrom] >= layout.minDepth;
+        if (forkShown) {
+            prevEnd = layout.col(depth[row.forkFrom]) + 1;
+            put(line, prevEnd, "└");
+        }
+        for (const std::string& id : row.commits) {
+            if (depth[id] < layout.minDepth) continue;
+            int col = layout.col(depth[id]);
+            if (prevEnd < 0) {
+                bool hidden = depth[row.commits.front()] < layout.minDepth ||
+                              (!row.forkFrom.empty() && !forkShown);
+                if (hidden) {
+                    putText(line, col - 7, "...", color::kDim);
+                    prevEnd = col - 5;
+                }
+            }
+            if (prevEnd >= 0) {
+                bool joinsFork = forkShown && line[prevEnd].glyph == "└";
+                putDashes(line, prevEnd + 1, col, joinsFork);
+            }
+            putText(line, col, id);
+            prevEnd = col + 3;
+        }
+        if (prevEnd < 0) {  // every commit in this row is hidden
+            putText(line, 0, "...", color::kDim);
+            prevEnd = 2;
+        }
+        std::vector<Piece> tip = labelPieces(repo, row.commits.back());
+        putPieces(line, prevEnd + 4, tip);
+
+        lineOfRow[r] = static_cast<int>(lines.size());
+        lines.push_back(line);
+    }
+
+    // Vertical lines from each fork point down to the row that splits off.
+    for (int r : order) {
+        const Row& row = rows[r];
+        if (row.parent < 0 || depth[row.forkFrom] < layout.minDepth) continue;
+        int col = layout.col(depth[row.forkFrom]) + 1;
+        for (int l = lineOfRow[row.parent] + 1; l < lineOfRow[r]; l++) {
+            Line& line = lines[l];
+            if (col >= static_cast<int>(line.size()) || line[col].glyph == " ") {
+                put(line, col, "│");
+            } else if (line[col].glyph == "└") {
+                put(line, col, "├");  // two branches split from one commit
+            }
+        }
+    }
+
+    std::vector<std::string> out;
+    for (const Line& line : lines) out.push_back(toString(line, useColor));
+    return out;
+}

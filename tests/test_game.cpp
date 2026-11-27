@@ -16,7 +16,7 @@ void game_starts_on_level_1() {
     Game g = newGame();
     assert(g.current == 0);
     assert(!g.repo.initialized);
-    assert(contains(levelTitle(g), "Level 1/3: Init"));
+    assert(contains(levelTitle(g), "Level 1/4: Init"));
 }
 
 void level1_needs_init_then_status() {
@@ -52,12 +52,12 @@ void level3_needs_three_commits_then_log() {
     startLevel(g, 2);
     assert(g.repo.commits.size() == 1);  // setup made one
     handleInput(g, "git log");
-    assert(!g.finished);  // too early
+    assert(!g.waitingForNext);  // too early
     play(g, {"edit readme.txt", "git add .", "git commit -m two",
              "edit readme.txt", "git add .", "git commit -m three"});
-    assert(!g.finished);  // still needs git log
+    assert(!g.waitingForNext);  // still needs git log
     handleInput(g, "git log");
-    assert(g.finished);   // level 3 is the last level for now
+    assert(g.waitingForNext);
 }
 
 void level3_goal_counts_down() {
@@ -80,11 +80,56 @@ void levels_without_live_goal_keep_fixed_text() {
     assert(currentGoal(g.levels[0], g.repo) == g.levels[0].goal);
 }
 
+const std::vector<std::string> kCommitHere = {"edit app.txt", "git add app.txt",
+                                              "git commit -m work"};
+
+void play(Game& g, std::vector<std::string> a, const std::vector<std::string>& b) {
+    a.insert(a.end(), b.begin(), b.end());
+    play(g, a);
+}
+
+void level4_goal_walks_through_steps() {
+    Game g = newGame();
+    startLevel(g, 3);
+    const Level& level = g.levels[3];
+    auto goal = [&] { return currentGoal(level, g.repo); };
+    assert(contains(goal(), "Step 1/4"));
+    handleInput(g, "git branch feature");
+    assert(contains(goal(), "Step 2/4"));
+    handleInput(g, "git switch feature");
+    assert(contains(goal(), "Step 3/4"));
+    play(g, kCommitHere);
+    assert(contains(goal(), "Step 4/4: switch back"));
+    handleInput(g, "git switch main");
+    assert(contains(goal(), "Step 4/4: make a commit on `main`"));
+    assert(!g.finished);
+    play(g, kCommitHere);
+    assert(g.finished);  // level 4 is the last level for now
+}
+
+void level4_needs_commits_on_both_branches() {
+    Game g = newGame();
+    startLevel(g, 3);
+    play(g, {"git switch -c feature"}, kCommitHere);
+    play(g, {"git switch main"});
+    assert(!g.finished);  // main has nothing of its own yet
+    play(g, kCommitHere);
+    assert(g.finished);
+}
+
+void level4_order_doesnt_matter() {
+    Game g = newGame();
+    startLevel(g, 3);
+    play(g, {"git branch feature"}, kCommitHere);  // commit on main first
+    play(g, {"git checkout feature"}, kCommitHere);
+    assert(g.finished);
+}
+
 void beating_last_level_finishes_game() {
     Game g = newGame();
-    startLevel(g, 2);
-    play(g, {"edit a", "git add a", "git commit -m 2",
-             "edit a", "git add a", "git commit -m 3", "git log"});
+    startLevel(g, 3);
+    play(g, {"git switch -c feature"}, kCommitHere);
+    play(g, {"git switch main"}, kCommitHere);
     assert(g.finished);
     assert(!g.waitingForNext);
     assert(contains(levelTitle(g), "free play"));
@@ -97,8 +142,10 @@ void full_playthrough() {
     play(g, {"git init", "git status", "",
              "edit hello.txt", "git add hello.txt", "git commit -m hi", "",
              "edit x", "git add x", "git commit -m 2",
-             "edit x", "git add x", "git commit -m 3", "git log"});
-    assert(g.current == 2);
+             "edit x", "git add x", "git commit -m 3", "git log", "",
+             "git switch -c feature", "edit f", "git add f", "git commit -m f",
+             "git switch main", "edit m", "git add m", "git commit -m m"});
+    assert(g.current == 3);
     assert(g.finished);
 }
 
@@ -161,6 +208,9 @@ int runGameTests() {
     RUN(level3_needs_three_commits_then_log);
     RUN(level3_goal_counts_down);
     RUN(levels_without_live_goal_keep_fixed_text);
+    RUN(level4_goal_walks_through_steps);
+    RUN(level4_needs_commits_on_both_branches);
+    RUN(level4_order_doesnt_matter);
     RUN(beating_last_level_finishes_game);
     RUN(full_playthrough);
     RUN(hints_come_one_at_a_time);

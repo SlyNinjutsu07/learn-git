@@ -26,6 +26,9 @@ const char* kHelp =
     "  git add <file> | .        stage a file (or every change)\n"
     "  git commit -m \"message\"   save staged files as a commit\n"
     "  git log                   list commits, newest first\n"
+    "  git branch [name]         list branches, or make a new one\n"
+    "  git switch <branch>       move to a branch (-c to create it too)\n"
+    "  git checkout <branch>     older way to switch (-b to create)\n"
     "Files:\n"
     "  edit <file> [text]        create or change a file\n"
     "Tip: Up/Down arrows bring back earlier commands.";

@@ -18,5 +18,5 @@ struct RenderOptions {
 std::string renderScreen(const Repo& repo, const std::string& title, const std::string& goal,
                          const RenderOptions& opts);
 
-// The straight-line history, e.g. "a1f3 ── b72c   (main) <- HEAD".
+// The commit history picture (see graph.hpp) plus a line saying where HEAD is.
 std::string renderHistory(const Repo& repo, const RenderOptions& opts);

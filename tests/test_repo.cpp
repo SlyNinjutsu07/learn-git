@@ -198,3 +198,141 @@ int runRepoTests() {
     RUN(status_clean_after_commit);
     return passed;
 }
+
+// --- branches (Part 5) ------------------------------------------------
+namespace {
+
+void branch_needs_a_commit() {
+    Repo r = freshRepo();
+    assert(!createBranch(r, "feature").ok);
+}
+
+void branch_points_at_current_commit() {
+    Repo r = freshRepo();
+    std::string id = commitFile(r, "a.txt", "1", "first");
+    assert(createBranch(r, "feature").ok);
+    assert(r.branches.at("feature") == id);
+    assert(r.head == "main");  // creating doesn't switch
+}
+
+void bad_or_duplicate_branch_names_fail() {
+    Repo r = freshRepo();
+    commitFile(r, "a.txt", "1", "first");
+    assert(!createBranch(r, "main").ok);
+    assert(!createBranch(r, "-oops").ok);
+    assert(!createBranch(r, "has space").ok);
+    assert(createBranch(r, "fix/typo-2").ok);
+}
+
+void commit_moves_only_current_branch() {
+    Repo r = freshRepo();
+    std::string base = commitFile(r, "a.txt", "1", "first");
+    createBranch(r, "feature");
+    assert(switchBranch(r, "feature").ok);
+    std::string onFeature = commitFile(r, "a.txt", "2", "on feature");
+    assert(r.branches.at("feature") == onFeature);
+    assert(r.branches.at("main") == base);  // main didn't move
+}
+
+void switch_loads_that_branchs_files() {
+    Repo r = freshRepo();
+    commitFile(r, "a.txt", "main version", "first");
+    createBranch(r, "feature");
+    switchBranch(r, "feature");
+    commitFile(r, "a.txt", "feature version", "change a");
+    commitFile(r, "new.txt", "only on feature", "add new");
+    assert(switchBranch(r, "main").ok);
+    assert(r.workdir.at("a.txt") == "main version");
+    assert(r.workdir.count("new.txt") == 0);  // not on main
+    assert(switchBranch(r, "feature").ok);
+    assert(r.workdir.at("new.txt") == "only on feature");
+}
+
+void switch_keeps_untracked_files() {
+    Repo r = freshRepo();
+    commitFile(r, "a.txt", "1", "first");
+    createBranch(r, "feature");
+    switchBranch(r, "feature");
+    commitFile(r, "a.txt", "2", "second");
+    writeFile(r, "scratch.txt", "not tracked");
+    assert(switchBranch(r, "main").ok);
+    assert(r.workdir.at("scratch.txt") == "not tracked");
+}
+
+void switch_refuses_to_lose_changes() {
+    Repo r = freshRepo();
+    commitFile(r, "a.txt", "1", "first");
+    createBranch(r, "feature");
+    switchBranch(r, "feature");
+    commitFile(r, "a.txt", "2", "second");
+    writeFile(r, "a.txt", "unsaved work");
+    Result res = switchBranch(r, "main");
+    assert(!res.ok && contains(res.message, "uncommitted"));
+    assert(r.head == "feature");
+    assert(r.workdir.at("a.txt") == "unsaved work");
+}
+
+void switch_to_same_commit_keeps_changes() {
+    Repo r = freshRepo();
+    commitFile(r, "a.txt", "1", "first");
+    createBranch(r, "feature");
+    writeFile(r, "a.txt", "unsaved work");
+    assert(switchBranch(r, "feature").ok);  // same commit, nothing to lose
+    assert(r.workdir.at("a.txt") == "unsaved work");
+}
+
+void switch_errors() {
+    Repo r = freshRepo();
+    std::string id = commitFile(r, "a.txt", "1", "first");
+    assert(!switchBranch(r, "main").ok);     // already on it
+    assert(!switchBranch(r, "nope").ok);     // doesn't exist
+    assert(contains(switchBranch(r, id).message, "commit ID"));
+}
+
+void list_marks_current_branch() {
+    Repo r = freshRepo();
+    commitFile(r, "a.txt", "1", "first");
+    createBranch(r, "feature");
+    std::string out = listBranches(r).message;
+    assert(contains(out, "  feature"));
+    assert(contains(out, "* main"));
+}
+
+void ancestor_check() {
+    Repo r = freshRepo();
+    std::string a = commitFile(r, "a.txt", "1", "a");
+    std::string b = commitFile(r, "a.txt", "2", "b");
+    assert(isAncestor(r, a, b));
+    assert(!isAncestor(r, b, a));
+    assert(isAncestor(r, a, a));
+}
+
+void log_shows_other_branch_labels() {
+    Repo r = freshRepo();
+    commitFile(r, "a.txt", "1", "a");
+    createBranch(r, "feature");
+    commitFile(r, "a.txt", "2", "b");
+    std::string out = log(r).message;
+    assert(contains(out, "b  (HEAD -> main)"));
+    assert(contains(out, "a  (feature)"));
+}
+
+}  // namespace
+
+int runBranchTests() {
+    int passed = 0;
+    std::cout << "Branch tests:\n";
+    RUN(branch_needs_a_commit);
+    RUN(branch_points_at_current_commit);
+    RUN(bad_or_duplicate_branch_names_fail);
+    RUN(commit_moves_only_current_branch);
+    RUN(switch_loads_that_branchs_files);
+    RUN(switch_keeps_untracked_files);
+    RUN(switch_refuses_to_lose_changes);
+    RUN(switch_to_same_commit_keeps_changes);
+    RUN(switch_errors);
+    RUN(list_marks_current_branch);
+    RUN(ancestor_check);
+    RUN(log_shows_other_branch_labels);
+    return passed;
+}

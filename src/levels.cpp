@@ -74,6 +74,53 @@ Level levelHistory() {
     return l;
 }
 
+// Level 4 helpers: has `branch` got a commit that `other` doesn't?
+bool hasOwnCommit(const Repo& repo, const std::string& branch, const std::string& other) {
+    auto a = repo.branches.find(branch);
+    auto b = repo.branches.find(other);
+    if (a == repo.branches.end() || b == repo.branches.end()) return false;
+    return !isAncestor(repo, a->second, b->second);
+}
+
+Level levelBranches() {
+    Level l;
+    l.title = "Branches";
+    l.goal = "Make a branch called `feature`, commit on it, then switch back to `main` "
+             "and commit there too.";
+    l.hints = {
+        "A branch is a label pointing at a commit. Make one with `git branch feature`.",
+        "Move onto it with `git switch feature` (`git checkout feature` works too).",
+        "Shortcut: `git switch -c feature` creates the branch AND switches to it.",
+        "Commit as usual (edit, add, commit), then `git switch main` and commit again.",
+    };
+    l.lesson = "A branch is just a label that points at a commit. A commit only moves the\n"
+               "branch you're on (HEAD), so `feature` and `main` grow apart: the history forks.";
+    l.setup = [](Repo& repo) {
+        init(repo);
+        writeFile(repo, "readme.txt", "My project\n");
+        add(repo, "readme.txt");
+        commit(repo, "Add readme");
+        writeFile(repo, "app.txt", "version 1\n");
+        add(repo, "app.txt");
+        commit(repo, "Start the app");
+    };
+    l.liveGoal = [](const Repo& repo) -> std::string {
+        bool featureExists = repo.branches.count("feature") > 0;
+        bool featureDone = hasOwnCommit(repo, "feature", "main");
+        bool mainDone = hasOwnCommit(repo, "main", "feature");
+        if (!featureExists) return "Step 1/4: make a branch called `feature`.";
+        if (!featureDone && repo.head != "feature") return "Step 2/4: switch to `feature`.";
+        if (!featureDone) return "Step 3/4: make a commit on `feature`.";
+        if (repo.head != "main") return "Step 4/4: switch back to `main` and commit there.";
+        if (!mainDone) return "Step 4/4: make a commit on `main` - watch the history fork!";
+        return "Done!";
+    };
+    l.isComplete = [](const Repo& repo, const std::string&) {
+        return hasOwnCommit(repo, "feature", "main") && hasOwnCommit(repo, "main", "feature");
+    };
+    return l;
+}
+
 }  // namespace
 
 std::string currentGoal(const Level& level, const Repo& repo) {
@@ -81,5 +128,5 @@ std::string currentGoal(const Level& level, const Repo& repo) {
 }
 
 std::vector<Level> allLevels() {
-    return {levelInit(), levelFirstCommit(), levelHistory()};
+    return {levelInit(), levelFirstCommit(), levelHistory(), levelBranches()};
 }

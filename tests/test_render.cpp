@@ -1,6 +1,7 @@
 // Git Quest - tests for the screen drawing (colors off so text is plain).
 
 #include "commands.hpp"
+#include "graph.hpp"
 #include "render.hpp"
 #include "test_util.hpp"
 
@@ -31,8 +32,8 @@ void history_is_oldest_to_newest_with_head_label() {
     }
     std::string h = renderHistory(r, plain());
     assert(contains(h, ids[0] + " ── " + ids[1] + " ── " + ids[2]));
-    assert(contains(h, "(main) <- HEAD"));
-    assert(contains(h, "\"c2\""));  // latest message shown
+    assert(contains(h, "(HEAD -> main)"));
+    assert(contains(h, "HEAD: main at " + ids[2] + "  \"c2\""));
 }
 
 void long_history_is_shortened() {
@@ -48,6 +49,79 @@ void long_history_is_shortened() {
     std::string h = renderHistory(r, plain());
     assert(contains(h, "..."));
     assert(!contains(h, first));
+}
+
+// Makes a commit on whatever branch is checked out.
+void commitHere(Repo& r, const std::string& msg) {
+    runCommand(r, "edit f.txt");
+    runCommand(r, "git add f.txt");
+    runCommand(r, "git commit -m " + msg);
+}
+
+std::vector<std::string> graphLines(const Repo& r) {
+    return drawGraph(r, false);
+}
+
+void fork_is_drawn_below_the_split_commit() {
+    Repo r;
+    runCommand(r, "git init");
+    commitHere(r, "a");
+    std::string a = headCommitId(r);
+    commitHere(r, "b");
+    std::string b = headCommitId(r);
+    runCommand(r, "git switch -c feature");
+    commitHere(r, "c");
+    std::string c = headCommitId(r);
+    runCommand(r, "git switch main");
+    commitHere(r, "d");
+    std::string d = headCommitId(r);
+
+    auto g = graphLines(r);
+    assert(g.size() == 3);
+    assert(g[0] == a + " ── " + b + " ── " + d + "   (HEAD -> main)");
+    assert(g[1] == "         │");
+    assert(g[2] == "         └───── " + c + "   (feature)");
+}
+
+void new_branch_shares_the_label() {
+    Repo r;
+    runCommand(r, "git init");
+    commitHere(r, "a");
+    runCommand(r, "git branch feature");
+    auto g = graphLines(r);
+    assert(g.size() == 1);
+    assert(contains(g[0], "(HEAD -> main, feature)"));
+    runCommand(r, "git switch feature");
+    assert(contains(graphLines(r)[0], "(HEAD -> feature, main)"));
+}
+
+void label_in_middle_goes_above() {
+    Repo r;
+    runCommand(r, "git init");
+    commitHere(r, "a");
+    commitHere(r, "b");
+    runCommand(r, "git branch old");
+    commitHere(r, "c");
+    auto g = graphLines(r);
+    assert(g.size() == 2);
+    assert(g[0] == "        (old)");  // above the second commit
+    assert(contains(g[1], "(HEAD -> main)"));
+}
+
+void two_branches_from_one_commit() {
+    Repo r;
+    runCommand(r, "git init");
+    commitHere(r, "a");
+    runCommand(r, "git switch -c x");
+    commitHere(r, "x");
+    runCommand(r, "git switch main");
+    runCommand(r, "git switch -c y");
+    commitHere(r, "y");
+    auto g = graphLines(r);
+    assert(g.size() == 5);
+    assert(contains(g[2], "├───── ") && contains(g[2], "(x)"));
+    assert(g[3] == " │");
+    assert(contains(g[4], "└───── ") && contains(g[4], "(HEAD -> y)"));
 }
 
 void goal_line_shown_only_when_given() {
@@ -83,6 +157,10 @@ int runRenderTests() {
     RUN(screen_before_init_says_so);
     RUN(history_is_oldest_to_newest_with_head_label);
     RUN(long_history_is_shortened);
+    RUN(fork_is_drawn_below_the_split_commit);
+    RUN(new_branch_shares_the_label);
+    RUN(label_in_middle_goes_above);
+    RUN(two_branches_from_one_commit);
     RUN(goal_line_shown_only_when_given);
     RUN(files_panel_shows_workdir_and_stage);
     RUN(colors_appear_only_when_on);

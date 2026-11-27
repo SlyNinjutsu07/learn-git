@@ -25,7 +25,7 @@ Never do two parts in one turn. Never tick a box before the human approves.
 - [x] Part 1: Skeleton and command loop
 - [x] Part 2: Repo model (init, add, commit, log, status)
 - [x] Part 3: Renderer (status panel and straight-line commit history)
-- [ ] Part 4: Levels and game loop, levels 1–3 (**first playable version**)
+- [x] Part 4: Levels and game loop, levels 1–3 (**first playable version**)
 - [ ] Part 5: Branches and switching (level 4)
 - [ ] Part 6: Merge (level 5)
 - [ ] Part 7: Remote: push, fetch, pull (levels 6–7)

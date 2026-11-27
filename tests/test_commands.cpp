@@ -76,6 +76,22 @@ void bad_input_gives_helpful_errors() {
     assert(runCommand(r, "   ").ok);  // blank line is fine, does nothing
 }
 
+void branch_and_switch_commands() {
+    Repo r;
+    runCommand(r, "git init");
+    runCommand(r, "edit a.txt");
+    runCommand(r, "git add a.txt");
+    runCommand(r, "git commit -m first");
+    assert(runCommand(r, "git branch feature").ok);
+    assert(contains(runCommand(r, "git branch").message, "* main"));
+    assert(runCommand(r, "git switch feature").ok && r.head == "feature");
+    assert(runCommand(r, "git checkout main").ok && r.head == "main");
+    assert(runCommand(r, "git switch -c two").ok && r.head == "two");
+    assert(runCommand(r, "git checkout -b three").ok && r.head == "three");
+    assert(!runCommand(r, "git switch -b wrongflag").ok);  // -b is for checkout
+    assert(!runCommand(r, "git branch a b").ok);
+}
+
 }  // namespace
 
 int runCommandTests() {
@@ -89,5 +105,6 @@ int runCommandTests() {
     RUN(edit_with_text_sets_contents);
     RUN(add_several_files_at_once);
     RUN(bad_input_gives_helpful_errors);
+    RUN(branch_and_switch_commands);
     return passed;
 }

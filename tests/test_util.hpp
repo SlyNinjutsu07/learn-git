@@ -21,6 +21,7 @@ inline bool contains(const std::string& text, const std::string& part) {
 
 // Each test file has one of these; test_main.cpp calls them all.
 int runRepoTests();
+int runBranchTests();
 int runCommandTests();
 int runRenderTests();
 int runInputTests();

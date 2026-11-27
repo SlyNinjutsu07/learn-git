@@ -42,8 +42,21 @@ Result commit(Repo& repo, const std::string& message);
 Result log(const Repo& repo);
 Result status(const Repo& repo);
 
+// Branches (Part 5)
+Result createBranch(Repo& repo, const std::string& name);
+Result listBranches(const Repo& repo);
+Result switchBranch(Repo& repo, const std::string& name);
+
 // --- Helpers (also used by later parts) -------------------------------
 std::string headCommitId(const Repo& repo);  // "" if no commits yet
 FileMap headFiles(const Repo& repo);         // files in the HEAD commit
 // True if a working-dir file has changes that `git add` would pick up.
 bool hasUnstagedChange(const Repo& repo, const std::string& name);
+// True if anything is staged or a tracked file was edited since HEAD.
+bool hasUncommittedChanges(const Repo& repo);
+// True if `ancestor` is `descendant` or can be reached by following parents.
+bool isAncestor(const Repo& repo, const std::string& ancestor, const std::string& descendant);
+// Names of the branches pointing at a commit, current branch first.
+std::vector<std::string> branchesAt(const Repo& repo, const std::string& commitId);
+// e.g. "(HEAD -> main, feature)", or "" if no branch points here.
+std::string branchLabel(const Repo& repo, const std::string& commitId);

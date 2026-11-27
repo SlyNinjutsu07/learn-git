@@ -47,6 +47,32 @@ Result runCommit(Repo& repo, const std::vector<std::string>& words) {
     return commit(repo, joinFrom(words, 3));
 }
 
+// `git branch` lists, `git branch <name>` creates.
+Result runBranch(Repo& repo, const std::vector<std::string>& words) {
+    if (words.size() == 2) return listBranches(repo);
+    if (words.size() == 3) return createBranch(repo, words[2]);
+    return {false, "Use `git branch` to list branches or `git branch <name>` to make one."};
+}
+
+// `git switch <name>` / `git checkout <name>`, plus `switch -c` and
+// `checkout -b`, which create the branch and switch in one go.
+Result runSwitch(Repo& repo, const std::vector<std::string>& words) {
+    const std::string& sub = words[1];
+    const std::string createFlag = (sub == "switch") ? "-c" : "-b";
+    if (words.size() == 3 && words[2] != createFlag) {
+        return switchBranch(repo, words[2]);
+    }
+    if (words.size() == 4 && words[2] == createFlag) {
+        Result made = createBranch(repo, words[3]);
+        if (!made.ok) return made;
+        Result moved = switchBranch(repo, words[3]);
+        if (!moved.ok) return moved;
+        return {true, "Created branch '" + words[3] + "' and switched to it."};
+    }
+    return {false, "Use `git " + sub + " <branch>` or `git " + sub + " " + createFlag +
+                   " <new-branch>`."};
+}
+
 Result runGit(Repo& repo, const std::vector<std::string>& words) {
     if (words.size() < 2) {
         return {false, "git what? Try `git init`, `git status`, `git add`, `git commit` or `git log`."};
@@ -56,6 +82,8 @@ Result runGit(Repo& repo, const std::vector<std::string>& words) {
     if (sub == "status") return status(repo);
     if (sub == "log")    return log(repo);
     if (sub == "commit") return runCommit(repo, words);
+    if (sub == "branch") return runBranch(repo, words);
+    if (sub == "switch" || sub == "checkout") return runSwitch(repo, words);
     if (sub == "add") {
         if (words.size() < 3) {
             return {false, "Add what? e.g. `git add hello.txt` or `git add .`"};
