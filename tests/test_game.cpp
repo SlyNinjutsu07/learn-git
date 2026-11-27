@@ -16,7 +16,7 @@ void game_starts_on_level_1() {
     Game g = newGame();
     assert(g.current == 0);
     assert(!g.repo.initialized);
-    assert(contains(levelTitle(g), "Level 1/5: Init"));
+    assert(contains(levelTitle(g), "Level 1/7: Init"));
 }
 
 void level1_needs_init_then_status() {
@@ -141,9 +141,9 @@ void level5_fast_forward_then_merge_commit() {
     handleInput(g, "git merge hotfix");
     assert(contains(g.message, "Fast-forward"));
     assert(contains(currentGoal(level, g.repo), "Step 2/2: merge `feature`"));
-    assert(!g.finished);
+    assert(!g.waitingForNext);
     handleInput(g, "git merge feature");
-    assert(g.finished);
+    assert(g.waitingForNext);
     assert(contains(g.message, "TWO parents"));
     assert(g.repo.workdir.count("login.txt") == 1);
     assert(contains(g.repo.workdir.at("app.txt"), "fixed a crash"));
@@ -156,7 +156,7 @@ void level5_other_order_also_works() {
     assert(contains(g.message, "Fast-forward"));
     assert(contains(currentGoal(g.levels[4], g.repo), "now merge `hotfix`"));
     handleInput(g, "git merge hotfix");
-    assert(g.finished);
+    assert(g.waitingForNext);
 }
 
 void level5_reminds_you_to_be_on_main() {
@@ -166,10 +166,89 @@ void level5_reminds_you_to_be_on_main() {
     assert(contains(currentGoal(g.levels[4], g.repo), "Switch back to `main`"));
 }
 
+const std::string kYourUrl = "https://example.com/you/project.git";
+const std::string kTeamUrl = "https://example.com/team/project.git";
+
+void level6_add_remote_then_push() {
+    Game g = newGame();
+    startLevel(g, 5);
+    const Level& level = g.levels[5];
+    assert(g.repo.server.exists && g.repo.server.commits.empty());
+    assert(contains(currentGoal(level, g.repo), "Step 1/2"));
+    handleInput(g, "git push");
+    assert(g.tone == Tone::Error);  // no remote yet
+    handleInput(g, "git remote add origin " + kYourUrl);
+    assert(contains(currentGoal(level, g.repo), "Step 2/2"));
+    handleInput(g, "git push -u origin main");
+    assert(g.waitingForNext);
+    assert(g.repo.server.branches.at("main") == g.repo.branches.at("main"));
+}
+
+void level6_wrong_url_is_explained() {
+    Game g = newGame();
+    startLevel(g, 5);
+    handleInput(g, "git remote add origin https://example.com/typo.git");
+    assert(g.tone == Tone::Error && contains(g.message, kYourUrl));
+}
+
+// Clones and makes your own commit, which makes the teammate push.
+void cloneAndCommit(Game& g) {
+    play(g, {"git clone " + kTeamUrl, "edit about.txt", "git add about.txt"});
+    handleInput(g, "git commit -m \"Add about page\"");
+}
+
+void level7_teammate_pushes_after_your_commit() {
+    Game g = newGame();
+    startLevel(g, 6);
+    const Level& level = g.levels[6];
+    assert(!g.repo.initialized && g.repo.server.commits.size() == 2);
+    assert(contains(currentGoal(level, g.repo), "Step 1/4"));
+    handleInput(g, "git clone " + kTeamUrl);
+    assert(g.repo.commits.size() == 2);
+    assert(contains(currentGoal(level, g.repo), "Step 2/4"));
+    play(g, {"edit about.txt", "git add about.txt"});
+    handleInput(g, "git commit -m mine");
+    assert(contains(g.message, "teammate pushed"));
+    assert(g.repo.server.commits.size() == 3);
+    assert(contains(currentGoal(level, g.repo), "Step 3/4"));
+}
+
+void level7_push_rejected_then_pull_then_push() {
+    Game g = newGame();
+    startLevel(g, 6);
+    cloneAndCommit(g);
+    handleInput(g, "git push");
+    assert(g.tone == Tone::Error && contains(g.message, "Rejected"));
+    handleInput(g, "git pull");
+    assert(g.tone == Tone::Normal && contains(g.message, "TWO parents"));
+    assert(g.repo.workdir.count("contact.txt") == 1);  // teammate's file arrived
+    assert(contains(currentGoal(g.levels[6], g.repo), "Step 4/4"));
+    assert(!g.finished);
+    handleInput(g, "git push");
+    assert(g.finished);
+}
+
+void level7_fetch_then_merge_also_works() {
+    Game g = newGame();
+    startLevel(g, 6);
+    cloneAndCommit(g);
+    play(g, {"git fetch", "git merge origin/main", "git push"});
+    assert(g.finished);
+}
+
+void level7_teammate_pushes_only_once() {
+    Game g = newGame();
+    startLevel(g, 6);
+    cloneAndCommit(g);
+    play(g, {"git pull", "edit more.txt", "git add more.txt", "git commit -m more"});
+    assert(g.repo.server.commits.size() == 3);  // no second teammate commit
+}
+
 void beating_last_level_finishes_game() {
     Game g = newGame();
-    startLevel(g, 4);
-    play(g, {"git merge hotfix", "git merge feature"});
+    startLevel(g, 6);
+    cloneAndCommit(g);
+    play(g, {"git pull", "git push"});
     assert(g.finished);
     assert(!g.waitingForNext);
     assert(contains(levelTitle(g), "free play"));
@@ -185,8 +264,11 @@ void full_playthrough() {
              "edit x", "git add x", "git commit -m 3", "git log", "",
              "git switch -c feature", "edit f", "git add f", "git commit -m f",
              "git switch main", "edit m", "git add m", "git commit -m m", "",
-             "git merge hotfix", "git merge feature"});
-    assert(g.current == 4);
+             "git merge hotfix", "git merge feature", "",
+             "git remote add origin " + kYourUrl, "git push", ""});
+    cloneAndCommit(g);
+    play(g, {"git pull", "git push"});
+    assert(g.current == 6);
     assert(g.finished);
 }
 
@@ -256,6 +338,12 @@ int runGameTests() {
     RUN(level5_fast_forward_then_merge_commit);
     RUN(level5_other_order_also_works);
     RUN(level5_reminds_you_to_be_on_main);
+    RUN(level6_add_remote_then_push);
+    RUN(level6_wrong_url_is_explained);
+    RUN(level7_teammate_pushes_after_your_commit);
+    RUN(level7_push_rejected_then_pull_then_push);
+    RUN(level7_fetch_then_merge_also_works);
+    RUN(level7_teammate_pushes_only_once);
     RUN(beating_last_level_finishes_game);
     RUN(full_playthrough);
     RUN(hints_come_one_at_a_time);

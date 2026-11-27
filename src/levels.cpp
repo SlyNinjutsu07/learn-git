@@ -2,6 +2,8 @@
 
 #include "levels.hpp"
 
+#include "remote.hpp"
+
 namespace {
 
 Level levelInit() {
@@ -189,6 +191,150 @@ Level levelMerge() {
     return l;
 }
 
+// --- Remote levels ------------------------------------------------------
+
+// Plays a teammate: clones the server into their own repo, commits a
+// file, and pushes it back. Uses the real commands, like a real person.
+void teammateCommits(Server& server, const std::string& file, const std::string& content,
+                     const std::string& message) {
+    Repo mate;
+    mate.server = server;
+    if (server.branches.empty()) {
+        init(mate);
+        remoteAdd(mate, "origin", server.url);
+    } else {
+        clone(mate, server.url);
+    }
+    writeFile(mate, file, content);
+    add(mate, file);
+    commit(mate, message);
+    push(mate, "main");
+    server = mate.server;
+}
+
+bool serverMatchesMain(const Repo& repo) {
+    auto onServer = repo.server.branches.find("main");
+    auto local = repo.branches.find("main");
+    return onServer != repo.server.branches.end() && local != repo.branches.end() &&
+           onServer->second == local->second;
+}
+
+const char* kYourServer = "https://example.com/you/project.git";
+const char* kTeamServer = "https://example.com/team/project.git";
+
+Level levelRemote() {
+    Level l;
+    l.title = "Remote";
+    l.goal = std::string("Connect your repo to the server at ") + kYourServer +
+             " and push `main` to it.";
+    l.hints = {
+        "A remote is a copy of the repo on a server. Its usual nickname is `origin`.",
+        std::string("Connect it: `git remote add origin ") + kYourServer + "`",
+        "Upload your commits: `git push -u origin main` (later, just `git push`).",
+        "Compare the IDs: the server's main and your main should match after pushing.",
+    };
+    l.lesson = "`git remote add` saves the server's address under a nickname (origin).\n"
+               "`git push` uploads your commits and moves the server's branch. The red\n"
+               "origin/main label shows where your repo last saw the server's main.";
+    l.setup = [](Repo& repo) {
+        repo.server.exists = true;
+        repo.server.url = kYourServer;
+        init(repo);
+        writeFile(repo, "app.txt", "version 1\n");
+        add(repo, "app.txt");
+        commit(repo, "Start the app");
+        writeFile(repo, "readme.txt", "My project\n");
+        add(repo, "readme.txt");
+        commit(repo, "Add readme");
+    };
+    l.liveGoal = [](const Repo& repo) -> std::string {
+        if (repo.originUrl.empty()) {
+            return std::string("Step 1/2: connect the server: `git remote add origin ") +
+                   kYourServer + "`";
+        }
+        if (!serverMatchesMain(repo)) {
+            return "Step 2/2: push `main` to origin, then compare the IDs.";
+        }
+        return "Done!";
+    };
+    l.isComplete = [](const Repo& repo, const std::string&) { return serverMatchesMain(repo); };
+    return l;
+}
+
+const char* kTeammateMessage = "Add contact page";
+
+bool teammatePushed(const Repo& repo) {
+    for (const auto& entry : repo.server.commits) {
+        if (entry.second.message == kTeammateMessage) return true;
+    }
+    return false;
+}
+
+// Do you have the teammate's commit in your main?
+bool haveTeammateWork(const Repo& repo) {
+    auto local = repo.branches.find("main");
+    if (local == repo.branches.end()) return false;
+    for (const auto& entry : repo.commits) {
+        if (entry.second.message == kTeammateMessage) {
+            return isAncestor(repo, entry.first, local->second);
+        }
+    }
+    return false;
+}
+
+// Have you made a commit the server doesn't have?
+bool haveOwnCommit(const Repo& repo) {
+    auto local = repo.branches.find("main");
+    return local != repo.branches.end() && !repo.server.commits.count(local->second);
+}
+
+Level levelPull() {
+    Level l;
+    l.title = "Pull";
+    l.goal = "Clone the team's project, commit your own work, and get it onto the server "
+             "alongside your teammate's.";
+    l.hints = {
+        std::string("Copy the project: `git clone ") + kTeamServer + "`",
+        "Make a commit of your own (edit, add, commit).",
+        "`git push` gets rejected when someone pushed before you. `git fetch` shows why.",
+        "`git pull` = fetch + merge: it brings their commit into your main.",
+        "After pulling, `git push` works because you now have everything origin has.",
+    };
+    l.lesson = "Teammates push to the same server. If they push first, yours is rejected so\n"
+               "their work isn't lost. `git fetch` downloads it (moving origin/main), and\n"
+               "`git pull` = fetch + merge. Then your push goes through.";
+    l.setup = [](Repo& repo) {
+        repo.server.exists = true;
+        repo.server.url = kTeamServer;
+        teammateCommits(repo.server, "index.txt", "Welcome!\n", "Create website");
+        teammateCommits(repo.server, "style.txt", "blue theme\n", "Add styles");
+    };
+    // Once you've committed, the teammate pushes something new.
+    l.afterCommand = [](Repo& repo, const std::string&) -> std::string {
+        if (!haveOwnCommit(repo) || teammatePushed(repo)) return "";
+        teammateCommits(repo.server, "contact.txt", "email us\n", kTeammateMessage);
+        return "*** Meanwhile, your teammate pushed a new commit to the server! ***\n"
+               "Look at 'On server' - but your origin/main doesn't know yet.";
+    };
+    l.liveGoal = [](const Repo& repo) -> std::string {
+        if (!repo.initialized) {
+            return std::string("Step 1/4: clone the project: `git clone ") + kTeamServer + "`";
+        }
+        if (!teammatePushed(repo)) return "Step 2/4: make a commit of your own.";
+        if (!haveTeammateWork(repo)) {
+            return "Step 3/4: your teammate pushed too! Try `git push`, then get their work "
+                   "with `git pull`.";
+        }
+        if (!serverMatchesMain(repo)) return "Step 4/4: now `git push` your work.";
+        return "Done!";
+    };
+    l.isComplete = [](const Repo& repo, const std::string&) {
+        // The teammate only pushes after you commit, so this also means you committed.
+        return haveTeammateWork(repo) && serverMatchesMain(repo);
+    };
+    return l;
+}
+
 }  // namespace
 
 std::string currentGoal(const Level& level, const Repo& repo) {
@@ -197,5 +343,5 @@ std::string currentGoal(const Level& level, const Repo& repo) {
 
 std::vector<Level> allLevels() {
     return {levelInit(), levelFirstCommit(), levelHistory(), levelBranches(),
-            levelMerge()};
+            levelMerge(), levelRemote(), levelPull()};
 }

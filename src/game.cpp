@@ -30,6 +30,11 @@ const char* kHelp =
     "  git switch <branch>       move to a branch (-c to create it too)\n"
     "  git checkout <branch>     older way to switch (-b to create)\n"
     "  git merge <branch>        bring a branch into the one you're on\n"
+    "  git remote add origin <url>   connect to a server\n"
+    "  git clone <url>           copy a repo from a server\n"
+    "  git push                  upload your branch to origin\n"
+    "  git fetch                 download new commits (moves origin/...)\n"
+    "  git pull                  fetch + merge into your branch\n"
     "Files:\n"
     "  edit <file> [text]        create or change a file\n"
     "Tip: Up/Down arrows bring back earlier commands.";
@@ -150,7 +155,12 @@ void handleInput(Game& game, const std::string& line) {
         say(game, r.message, Tone::Error);
         return;
     }
-    if (!game.finished && game.levels[game.current].isComplete(game.repo, commandName(line))) {
+    const Level& level = game.levels[game.current];
+    if (!game.finished && level.afterCommand) {
+        std::string event = level.afterCommand(game.repo, commandName(line));
+        if (!event.empty()) r.message += "\n\n" + event;
+    }
+    if (!game.finished && level.isComplete(game.repo, commandName(line))) {
         winLevel(game, r.message);
         return;
     }

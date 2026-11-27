@@ -22,7 +22,8 @@ std::string makeId(Repo& repo, const std::string& message, const std::string& pa
         unsigned value = std::hash<std::string>{}(seed) & 0xFFFF;
         char buf[5];
         std::snprintf(buf, sizeof buf, "%04x", value);
-        if (repo.commits.count(buf) == 0) {
+        // Also avoid IDs on the server, so fetched commits never clash.
+        if (repo.commits.count(buf) == 0 && repo.server.commits.count(buf) == 0) {
             return buf;
         }
     }
@@ -289,6 +290,9 @@ std::vector<std::string> branchesAt(const Repo& repo, const std::string& commitI
 
 std::string branchLabel(const Repo& repo, const std::string& commitId) {
     std::vector<std::string> names = branchesAt(repo, commitId);
+    for (const auto& [name, id] : repo.remoteBranches) {
+        if (id == commitId) names.push_back("origin/" + name);
+    }
     if (names.empty()) return "";
     std::string out = "(";
     for (size_t i = 0; i < names.size(); i++) {
@@ -297,6 +301,17 @@ std::string branchLabel(const Repo& repo, const std::string& commitId) {
         out += names[i];
     }
     return out + ")";
+}
+
+std::string resolveBranch(const Repo& repo, const std::string& name) {
+    auto local = repo.branches.find(name);
+    if (local != repo.branches.end()) return local->second;
+    const std::string prefix = "origin/";
+    if (name.compare(0, prefix.size(), prefix) == 0) {
+        auto remote = repo.remoteBranches.find(name.substr(prefix.size()));
+        if (remote != repo.remoteBranches.end()) return remote->second;
+    }
+    return "";
 }
 
 Result createBranch(Repo& repo, const std::string& name) {
@@ -431,8 +446,8 @@ Result merge(Repo& repo, const std::string& branch, const std::string& message) 
     if (ours.empty()) {
         return {false, "Make a commit first - there's nothing to merge into yet."};
     }
-    auto target = repo.branches.find(branch);
-    if (target == repo.branches.end()) {
+    std::string theirs = resolveBranch(repo, branch);
+    if (theirs.empty()) {
         return {false, "No branch named '" + branch + "'. See your branches with `git branch`."};
     }
     if (branch == repo.head) {
@@ -442,7 +457,6 @@ Result merge(Repo& repo, const std::string& branch, const std::string& message) 
     if (hasUncommittedChanges(repo)) {
         return {false, "You have uncommitted changes. Commit them before merging."};
     }
-    std::string theirs = target->second;
 
     if (isAncestor(repo, theirs, ours)) {
         return {false, "Already up to date: '" + repo.head + "' already has everything from '" +
@@ -478,7 +492,10 @@ Result merge(Repo& repo, const std::string& branch, const std::string& message) 
     if (!blocked.empty()) return {false, blocked};
 
     Commit c;
-    c.message = message.empty() ? "Merge branch '" + branch + "'" : message;
+    bool remote = repo.branches.count(branch) == 0;
+    c.message = !message.empty() ? message
+                : remote         ? "Merge remote-tracking branch '" + branch + "'"
+                                 : "Merge branch '" + branch + "'";
     c.id = makeId(repo, c.message, ours + theirs);
     c.parents = {ours, theirs};
     c.files = merged;

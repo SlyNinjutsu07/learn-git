@@ -68,15 +68,20 @@ struct Piece {
     const char* color;
 };
 
+// Local branches in yellow, remote-tracking ones (origin/...) in red.
 std::vector<Piece> labelPieces(const Repo& repo, const std::string& id) {
     std::vector<std::string> names = branchesAt(repo, id);
+    size_t localCount = names.size();
+    for (const auto& [name, tip] : repo.remoteBranches) {
+        if (tip == id) names.push_back("origin/" + name);
+    }
     std::vector<Piece> pieces;
     if (names.empty()) return pieces;
     pieces.push_back({"(", nullptr});
     for (size_t i = 0; i < names.size(); i++) {
         if (i > 0) pieces.push_back({", ", nullptr});
-        if (names[i] == repo.head) pieces.push_back({"HEAD -> ", color::kCyan});
-        pieces.push_back({names[i], color::kYellow});
+        if (i < localCount && names[i] == repo.head) pieces.push_back({"HEAD -> ", color::kCyan});
+        pieces.push_back({names[i], i < localCount ? color::kYellow : color::kRed});
     }
     pieces.push_back({")", nullptr});
     return pieces;
@@ -106,37 +111,55 @@ int depthOf(const Repo& repo, const std::string& id, std::map<std::string, int>&
     return memo[id] = d;
 }
 
-// main first, then the other branches alphabetically.
-std::vector<std::string> branchOrder(const Repo& repo) {
-    std::vector<std::string> names;
-    if (repo.branches.count("main")) names.push_back("main");
-    for (const auto& entry : repo.branches) {
-        if (entry.first != "main") names.push_back(entry.first);
+// The tips to draw rows for: main first, then the other local branches
+// alphabetically, then remote-tracking branches like origin/main.
+std::vector<std::string> rowTips(const Repo& repo) {
+    std::vector<std::string> tips;
+    if (repo.branches.count("main")) tips.push_back(repo.branches.at("main"));
+    for (const auto& [name, tip] : repo.branches) {
+        if (name != "main") tips.push_back(tip);
     }
-    return names;
+    for (const auto& entry : repo.remoteBranches) tips.push_back(entry.second);
+    return tips;
+}
+
+// Adds a row for `tip` and the first-parent chain behind it, stopping at
+// a commit that already has a row. Does nothing if `tip` is drawn already.
+void addRow(const Repo& repo, const std::string& tip, std::vector<Row>& rows,
+            std::map<std::string, int>& rowOf) {
+    Row row;
+    std::string id = tip;
+    while (!id.empty() && !rowOf.count(id)) {
+        row.commits.push_back(id);
+        const Commit& c = repo.commits.at(id);
+        id = c.parents.empty() ? "" : c.parents[0];
+    }
+    if (row.commits.empty()) return;  // tip already drawn: label only
+    std::reverse(row.commits.begin(), row.commits.end());
+    row.forkFrom = id;
+    int index = static_cast<int>(rows.size());
+    if (!id.empty()) {
+        row.parent = rowOf[id];
+        rows[row.parent].children.push_back(index);
+    }
+    for (const std::string& c : row.commits) rowOf[c] = index;
+    rows.push_back(row);
 }
 
 // Fills `rowOf` (commit id -> row index) as it goes.
 std::vector<Row> buildRows(const Repo& repo, std::map<std::string, int>& rowOf) {
     std::vector<Row> rows;
-    for (const std::string& name : branchOrder(repo)) {
-        Row row;
-        std::string id = repo.branches.at(name);
-        while (!id.empty() && !rowOf.count(id)) {
-            row.commits.push_back(id);
-            const Commit& c = repo.commits.at(id);
-            id = c.parents.empty() ? "" : c.parents[0];
+    for (const std::string& tip : rowTips(repo)) {
+        addRow(repo, tip, rows, rowOf);
+    }
+    // A merged branch may have no label left (e.g. after pull + push, main
+    // and origin/main both sit on the merge commit). Its commits are still
+    // history, so give each undrawn second parent a row of its own.
+    for (size_t r = 0; r < rows.size(); r++) {           // rows can grow here
+        for (size_t i = 0; i < rows[r].commits.size(); i++) {
+            const Commit& c = repo.commits.at(rows[r].commits[i]);
+            if (c.parents.size() > 1) addRow(repo, c.parents[1], rows, rowOf);
         }
-        if (row.commits.empty()) continue;  // tip already drawn: label only
-        std::reverse(row.commits.begin(), row.commits.end());
-        row.forkFrom = id;
-        int index = static_cast<int>(rows.size());
-        if (!id.empty()) {
-            row.parent = rowOf[id];
-            rows[row.parent].children.push_back(index);
-        }
-        for (const std::string& c : row.commits) rowOf[c] = index;
-        rows.push_back(row);
     }
     return rows;
 }

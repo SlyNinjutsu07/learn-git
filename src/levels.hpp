@@ -23,6 +23,10 @@ struct Level {
     // Puts the repo in the level's starting state.
     std::function<void(Repo&)> setup;
 
+    // Optional: runs after each successful command and may change the
+    // world (e.g. a teammate pushes). Returns extra text to show, or "".
+    std::function<std::string(Repo&, const std::string& lastCommand)> afterCommand;
+
     // Checked after each successful command. `lastCommand` is the first
     // two words of what was just run, e.g. "git log" or "edit hello.txt".
     std::function<bool(const Repo&, const std::string& lastCommand)> isComplete;

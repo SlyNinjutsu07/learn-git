@@ -27,7 +27,7 @@ Never do two parts in one turn. Never tick a box before the human approves.
 - [x] Part 3: Renderer (status panel and straight-line commit history)
 - [x] Part 4: Levels and game loop, levels 1–3 (**first playable version**)
 - [x] Part 5: Branches and switching (level 4)
-- [ ] Part 6: Merge (level 5)
+- [x] Part 6: Merge (level 5)
 - [ ] Part 7: Remote: push, fetch, pull (levels 6–7)
 - [ ] Part 8: Rebase (level 8)
 - [ ] *(Optional extra, only if the human asks)* Polish: conflicts, level select, more hints

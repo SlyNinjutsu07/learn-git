@@ -2,6 +2,8 @@
 
 #include "commands.hpp"
 
+#include "remote.hpp"
+
 #include <cctype>
 
 namespace {
@@ -84,6 +86,50 @@ Result runMerge(Repo& repo, const std::vector<std::string>& words) {
     return {false, "Use `git merge <branch>` to bring that branch into the one you're on."};
 }
 
+// `git remote`, `git remote -v`, `git remote add origin <url>`.
+Result runRemote(Repo& repo, const std::vector<std::string>& words) {
+    if (words.size() == 2) return remoteList(repo, false);
+    if (words.size() == 3 && words[2] == "-v") return remoteList(repo, true);
+    if (words.size() == 5 && words[2] == "add") return remoteAdd(repo, words[3], words[4]);
+    return {false, "Use `git remote add origin <url>`, or `git remote -v` to list remotes."};
+}
+
+// The words after the subcommand with flags like -u removed. Push and
+// pull take [remote] [branch]; only "origin" is a valid remote here.
+bool remoteAndBranch(const std::vector<std::string>& words, std::string& branch,
+                     std::string& error) {
+    std::vector<std::string> args;
+    for (size_t i = 2; i < words.size(); i++) {
+        if (words[i] != "-u" && words[i] != "--set-upstream") args.push_back(words[i]);
+    }
+    if (args.size() > 2) {
+        error = "Too many words. Try `git " + words[1] + " origin main`.";
+        return false;
+    }
+    if (!args.empty() && args[0] != "origin") {
+        error = "Unknown remote '" + args[0] + "'. The remote is called `origin`.";
+        return false;
+    }
+    branch = args.size() == 2 ? args[1] : "";
+    return true;
+}
+
+Result runPush(Repo& repo, const std::vector<std::string>& words) {
+    std::string branch, error;
+    if (!remoteAndBranch(words, branch, error)) return {false, error};
+    return push(repo, branch);
+}
+
+Result runPull(Repo& repo, const std::vector<std::string>& words) {
+    std::string branch, error;
+    if (!remoteAndBranch(words, branch, error)) return {false, error};
+    if (!branch.empty() && branch != repo.head) {
+        return {false, "In Git Quest, pull the branch you're on: switch to '" + branch +
+                       "' first, then `git pull`."};
+    }
+    return pull(repo);
+}
+
 Result runGit(Repo& repo, const std::vector<std::string>& words) {
     if (words.size() < 2) {
         return {false, "git what? Try `git init`, `git status`, `git add`, `git commit` or `git log`."};
@@ -95,6 +141,19 @@ Result runGit(Repo& repo, const std::vector<std::string>& words) {
     if (sub == "commit") return runCommit(repo, words);
     if (sub == "branch") return runBranch(repo, words);
     if (sub == "merge")  return runMerge(repo, words);
+    if (sub == "remote") return runRemote(repo, words);
+    if (sub == "push")   return runPush(repo, words);
+    if (sub == "pull")   return runPull(repo, words);
+    if (sub == "fetch") {
+        if (words.size() > 3 || (words.size() == 3 && words[2] != "origin")) {
+            return {false, "Use `git fetch` (or `git fetch origin`)."};
+        }
+        return fetch(repo);
+    }
+    if (sub == "clone") {
+        if (words.size() != 3) return {false, "Use `git clone <url>`."};
+        return clone(repo, words[2]);
+    }
     if (sub == "switch" || sub == "checkout") return runSwitch(repo, words);
     if (sub == "add") {
         if (words.size() < 3) {
